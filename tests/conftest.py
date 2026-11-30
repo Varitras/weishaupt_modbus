@@ -11,6 +11,7 @@ import importlib.util
 import json
 import pathlib
 import re
+import sys
 
 from modbus_connection import IllegalDataAddressError
 from modbus_connection.mock import MockModbusConnection
@@ -19,7 +20,7 @@ import pytest
 from custom_components.weishaupt_modbus.const import CONST
 from homeassistant.helpers import issue_registry as ir
 
-from .deprecations import REPORTS, assert_listening, check_after_the_last_test
+from .deprecations import REPORTS, assert_listening, import_every_module
 from .durations import SLOW_TEST_SECONDS, over_budget
 
 # Home Assistant's own plugin registers itself; the custom-component plugin it
@@ -50,6 +51,35 @@ def pytest_addoption(parser):
 def pytest_runtest_logreport(report):
     """Add up what one test costs, fixtures included."""
     _durations[report.nodeid] = _durations.get(report.nodeid, 0.0) + report.duration
+
+
+def check_after_the_last_test(session):
+    """Fail the run on what no test was there to see.
+
+    Reports after the last test's own check, such as from a session
+    fixture torn down with it, and deprecated constants in modules the
+    selected tests never imported, or that do not import at all. A run that
+    already failed is only told: its exit status says more about what went
+    wrong, and nothing is imported over a collection error. Under xdist,
+    only the controller's own imports count here. Kept out of
+    deprecations.py, which the import check also runs where pytest is not
+    installed.
+    """
+    would_pass = session.exitstatus in (
+        pytest.ExitCode.OK,
+        pytest.ExitCode.NO_TESTS_COLLECTED,
+    )
+    problems = []
+    if would_pass:
+        try:
+            import_every_module()
+        except Exception as error:  # noqa: BLE001 -- any import failure fails the run
+            problems.append(f"importing the integration failed: {error!r}")
+    problems += [record.getMessage() for record in REPORTS.take()]
+    for problem in problems:
+        sys.stderr.write(f"Home Assistant reported after the last test: {problem}\n")
+    if problems and would_pass:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 def pytest_sessionfinish(session):

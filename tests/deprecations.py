@@ -21,9 +21,6 @@ import logging
 from pathlib import Path
 import pkgutil
 import re
-import sys
-
-import pytest
 
 # A fixed path, so a copy of the package beside it never becomes the package
 # watched here.
@@ -145,32 +142,3 @@ def import_every_module() -> None:
     package = importlib.import_module(f"custom_components.{INTEGRATION}")
     for module in pkgutil.walk_packages(package.__path__, f"{package.__name__}."):
         importlib.import_module(module.name)
-
-
-def check_after_the_last_test(session: pytest.Session) -> None:
-    """Fail the run on what no test was there to see.
-
-    Reports after the last test's own check, such as from a session
-    fixture torn down with it, and deprecated constants in modules the
-    selected tests never imported, or that do not import at all. A run that
-    already failed is only told: its exit status says more about what went
-    wrong, and nothing is imported over a collection error. Under xdist,
-    only the controller's own imports count here. A function for
-    conftest.py's pytest_sessionfinish to call, so it fits beside what else
-    that hook does.
-    """
-    would_pass = session.exitstatus in (
-        pytest.ExitCode.OK,
-        pytest.ExitCode.NO_TESTS_COLLECTED,
-    )
-    problems = []
-    if would_pass:
-        try:
-            import_every_module()
-        except Exception as error:  # noqa: BLE001 -- any import failure fails the run
-            problems.append(f"importing the integration failed: {error!r}")
-    problems += [record.getMessage() for record in REPORTS.take()]
-    for problem in problems:
-        sys.stderr.write(f"Home Assistant reported after the last test: {problem}\n")
-    if problems and would_pass:
-        session.exitstatus = pytest.ExitCode.TESTS_FAILED

@@ -25,14 +25,8 @@ from homeassistant.helpers.deprecation import (
 )
 from homeassistant.helpers.frame import ReportBehavior, report_usage
 
-from . import deprecations
-from .deprecations import (
-    INTEGRATION,
-    REPORTS,
-    assert_listening,
-    check_after_the_last_test,
-    import_every_module,
-)
+from . import conftest
+from .deprecations import INTEGRATION, REPORTS, assert_listening, import_every_module
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -416,7 +410,7 @@ def test_a_report_after_the_last_test_keeps_a_more_telling_exit_status(
     apart."""
     _a_report()
     session = SimpleNamespace(exitstatus=before)
-    check_after_the_last_test(session)  # type: ignore[arg-type]
+    conftest.check_after_the_last_test(session)  # type: ignore[arg-type]
     REPORTS.take()
     assert session.exitstatus == after
 
@@ -428,9 +422,9 @@ def _breaks_on_import() -> None:
 def test_a_module_that_does_not_import_fails_a_passing_run(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(deprecations, "import_every_module", _breaks_on_import)
+    monkeypatch.setattr(conftest, "import_every_module", _breaks_on_import)
     session = SimpleNamespace(exitstatus=pytest.ExitCode.OK)
-    check_after_the_last_test(session)  # type: ignore[arg-type]
+    conftest.check_after_the_last_test(session)  # type: ignore[arg-type]
     assert session.exitstatus == pytest.ExitCode.TESTS_FAILED
     assert "diagnostics.py" in capsys.readouterr().err
 
@@ -438,11 +432,9 @@ def test_a_module_that_does_not_import_fails_a_passing_run(
 def test_a_failed_run_is_left_as_it_failed(monkeypatch: pytest.MonkeyPatch) -> None:
     """A collection error stays exit 2: nothing is imported over it."""
     imported: list[bool] = []
-    monkeypatch.setattr(
-        deprecations, "import_every_module", lambda: imported.append(True)
-    )
+    monkeypatch.setattr(conftest, "import_every_module", lambda: imported.append(True))
     session = SimpleNamespace(exitstatus=pytest.ExitCode.INTERRUPTED)
-    check_after_the_last_test(session)  # type: ignore[arg-type]
+    conftest.check_after_the_last_test(session)  # type: ignore[arg-type]
     assert session.exitstatus == pytest.ExitCode.INTERRUPTED
     assert imported == []
 
@@ -451,9 +443,9 @@ def test_the_end_of_a_run_imports_what_no_selected_test_did(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A partial run still sees a deprecated constant in any module."""
-    monkeypatch.setattr(deprecations, "import_every_module", _a_report)
+    monkeypatch.setattr(conftest, "import_every_module", _a_report)
     session = SimpleNamespace(exitstatus=pytest.ExitCode.OK)
-    check_after_the_last_test(session)  # type: ignore[arg-type]
+    conftest.check_after_the_last_test(session)  # type: ignore[arg-type]
     assert session.exitstatus == pytest.ExitCode.TESTS_FAILED
 
 

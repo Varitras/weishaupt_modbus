@@ -26,6 +26,9 @@ import yaml
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / ".github" / "scripts" / "resolve_phcc.py"
 WORKFLOW = REPO / ".github" / "workflows" / "test.yaml"
+# The weekly look at the newest Home Assistant, beta included: a warning, not
+# a gate, so it runs on a schedule rather than on every push to main.
+NEXT_WORKFLOW = REPO / ".github" / "workflows" / "ha-next.yml"
 TEST_REQUIREMENTS = REPO / "requirements_test.txt"
 GATE_PINS = REPO / "requirements_gates.txt"
 # The gates that must judge a change the same way on a laptop and in CI,
@@ -287,6 +290,9 @@ def test_the_workflow_and_the_local_gates_pin_the_same_versions():
 
 
 PIP_INSTALL = re.compile(r"\bpip(?:x|3(?:\.\d+)?)?(?:\s+-\S+)*\s+install\b")
+# An exact version a step resolved earlier and handed on in a variable, as the
+# next-release run does with the newest Home Assistant.
+RESOLVED_PIN = re.compile(r"[a-z][\w.-]*==\$\w+")
 # The runtime requirements carry lower bounds on purpose; any other file is
 # a pin nobody here checks.
 REQUIREMENT_FILES = {"requirements.txt", "requirements_gates.txt"}
@@ -322,7 +328,9 @@ def _unpinned(lines: list[str]) -> list[str]:
         names = {
             re.match(r"[a-z][\w.-]*", word).group().replace("_", "-")
             for word in words
-            if re.match(r"[a-z]", word) and not word.endswith(".txt")
+            if re.match(r"[a-z]", word)
+            and not word.endswith(".txt")
+            and not RESOLVED_PIN.fullmatch(word)
         }
         pinned = gate_pins if constrained else PINNED_BY_THE_PLUGIN
         unchecked_files = {
@@ -340,10 +348,11 @@ def _unpinned(lines: list[str]) -> list[str]:
     return unpinned
 
 
-def test_every_pip_install_in_the_workflow_takes_its_version_from_a_pin():
+@pytest.mark.parametrize("workflow", [WORKFLOW, NEXT_WORKFLOW], ids=lambda p: p.name)
+def test_every_pip_install_in_the_workflow_takes_its_version_from_a_pin(workflow):
     """CI installed packaging and the newest pip by name alone, whatever
     they were that day."""
-    unpinned = _unpinned(WORKFLOW.read_text(encoding="utf-8").splitlines())
+    unpinned = _unpinned(workflow.read_text(encoding="utf-8").splitlines())
 
     assert not unpinned, f"pip install without a pinned version: {unpinned}"
 
@@ -368,6 +377,8 @@ def test_every_pip_install_in_the_workflow_takes_its_version_from_a_pin():
         "pipx install packaging",
         "pip install -r requirements_other.txt",
         "pip install -e .",
+        'pip install "pytest-homeassistant>=$HOMEASSISTANT"',
+        'pip install "pytest-homeassistant==$HOMEASSISTANT" pytest-cov',
     ],
 )
 def test_the_pin_check_sees_an_unpinned_install_however_it_is_written(line):
@@ -393,6 +404,7 @@ def test_the_pin_check_reads_an_install_continued_on_the_next_line():
         "pip install --constraint requirements_gates.txt ruff",
         "pip install -c requirements_gates.txt ruff  # the gates' pin",
         "pip install $(python .github/scripts/core_modbus_requirements.py)",
+        'pip install "pytest-homeassistant==$HOMEASSISTANT" -r requirements.txt',
     ],
 )
 def test_the_pin_check_lets_a_pinned_install_through(line):
@@ -452,11 +464,12 @@ def test_ci_and_check_sh_hold_coverage_to_the_same_floor():
     assert floors[0] == floors[1], f"check.sh and CI disagree: {floors}"
 
 
-def test_no_step_hides_a_failure_behind_a_pipe():
+@pytest.mark.parametrize("path", [WORKFLOW, NEXT_WORKFLOW], ids=lambda p: p.name)
+def test_no_step_hides_a_failure_behind_a_pipe(path):
     """A pipeline reports the last command's status. A resolver that died
     still left tee returning 0, so the job ran on without the version it had
     just failed to fetch and failed two steps later on something else."""
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
     piped = []
     for name, job in workflow["jobs"].items():
         for step in job["steps"]:
@@ -490,12 +503,17 @@ def test_every_workflow_runs_on_pull_requests_and_pushes_to_main_only():
     """An unfiltered push ran every job twice per branch (push and pull
     request) and once more per tag, on a commit that was already green.
     And `branches` next to `branches-ignore` on one event makes GitHub reject
-    the whole file silently: no red cross, nothing runs at all."""
+    the whole file silently: no red cross, nothing runs at all. The
+    next-release run is the one without a push: it judges a Home Assistant
+    release, not the commit, and runs weekly instead."""
     for path in sorted(WORKFLOW.parent.glob("*.y*ml")):
         triggers = yaml.safe_load(path.read_text(encoding="utf-8"))[True]
         push = triggers.get("push") or {}
 
         assert "pull_request" in triggers, f"{path.name}: no pull_request trigger"
+        if path == NEXT_WORKFLOW:
+            assert "push" not in triggers, f"{path.name}: runs on every push"
+            continue
         assert push.get("branches") == ["main"], (
             f"{path.name}: push must be filtered to main, got {push}"
         )
@@ -535,3 +553,69 @@ def test_each_test_lane_installs_what_its_plugin_does_not_bring():
         missing += [f"{lane['name']}: {tool}" for tool in needed if tool not in runs]
 
     assert not missing, f"not installed: {missing}"
+
+
+def _next_steps() -> list[dict]:
+    return yaml.safe_load(NEXT_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["next"][
+        "steps"
+    ]
+
+
+def test_the_next_release_run_runs_weekly_and_by_hand():
+    """A look ahead that only runs when someone changes the check would
+    never see a new Home Assistant arrive."""
+    triggers = yaml.safe_load(NEXT_WORKFLOW.read_text(encoding="utf-8"))[True]
+    schedules = [entry["cron"] for entry in triggers.get("schedule", [])]
+
+    assert len(schedules) == 1, schedules
+    assert schedules[0].split()[2:] == ["*", "*", "1"], (
+        f"not once a week: {schedules[0]}"
+    )
+    assert "workflow_dispatch" in triggers
+
+
+def test_the_next_release_run_tests_the_release_it_found():
+    """pip takes a beta only when it is named with its version: the plugin
+    has to be installed at the version the first step found, or the run
+    tests the last final release and says nothing new."""
+    steps = _next_steps()
+    runs = "\n".join(step.get("run", "") for step in steps)
+
+    assert steps[2]["id"] == "versions", "the release is not looked up first"
+    assert '"pytest-homeassistant==$HOMEASSISTANT"' in runs
+    assert '"homeassistant==$HOMEASSISTANT"' in runs
+    assert "requirements_test.txt" not in runs
+
+
+def test_the_next_release_run_runs_the_whole_suite_and_the_import_check():
+    """The import check is all that runs while no test plugin exists for a
+    beta; the suite, the expensive tests included, once one does."""
+    runs = [step.get("run", "") for step in _next_steps()]
+
+    assert "python .github/scripts/import_check.py" in runs
+    assert 'pytest tests/ -q -m ""' in runs
+
+
+def test_the_next_release_run_installs_the_modbus_stack_its_release_pins():
+    """The same mistake the test lanes guard against: requirements.txt's
+    lower bound leaves a newer modbus-connection than the release pins."""
+    runs = [step.get("run", "") for step in _next_steps()]
+    pinned = next(
+        i for i, run in enumerate(runs) if "core_modbus_requirements.py" in run
+    )
+    tests_run = runs.index('pytest tests/ -q -m ""')
+
+    assert "core_modbus_requirements.py --verify" in runs[pinned]
+    assert pinned < tests_run
+    for tool in ("pytest-timeout", "pytest-cov", "numpy", "ruff"):
+        assert tool in "\n".join(runs[:pinned]), f"{tool} is not installed"
+
+
+def test_the_next_release_run_fails_a_final_release_without_test_plugin():
+    """A test plugin that stopped coming would leave the run green on the
+    import check alone, against an ever older release."""
+    step = next(s for s in _next_steps() if s.get("name") == "Say what did not run")
+
+    assert step["env"]["FINAL"] == "${{ steps.versions.outputs.final }}"
+    assert 'if [[ "$FINAL" == true ]]' in step["run"]
+    assert "exit 1" in step["run"]
