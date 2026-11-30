@@ -2,8 +2,9 @@
 
 Names the Home Assistant test plugin where it has to be named (the `hass`
 fixture and a matching Home Assistant install), keeps every test off real hardware,
-checks the texts of every repair notice a test creates, and holds the runtime
-budget per test - see durations.py for why one exists.
+checks the texts of every repair notice a test creates, fails a test during
+which Home Assistant reports the integration (deprecations.py), and holds the
+runtime budget per test - see durations.py for why one exists.
 """
 
 import importlib.util
@@ -18,6 +19,7 @@ import pytest
 from custom_components.weishaupt_modbus.const import CONST
 from homeassistant.helpers import issue_registry as ir
 
+from .deprecations import REPORTS, assert_listening, check_after_the_last_test
 from .durations import SLOW_TEST_SECONDS, over_budget
 
 # Home Assistant's own plugin registers itself; the custom-component plugin it
@@ -50,13 +52,16 @@ def pytest_runtest_logreport(report):
     _durations[report.nodeid] = _durations.get(report.nodeid, 0.0) + report.duration
 
 
-def pytest_sessionfinish(session, exitstatus):
-    """Turn a green run red when a test ran far longer than it should.
+def pytest_sessionfinish(session):
+    """Turn a green run red on a late deprecation report, or when a test ran
+    far longer than it should.
 
-    Only a green one: a failing suite has more urgent news, and a test that is
-    slow *because* it failed is not the subject here.
+    The deprecation check goes first: the durations are only judged on a run
+    that is still green, since a failing suite has more urgent news, and a
+    test that is slow *because* it failed is not the subject here.
     """
-    if exitstatus != pytest.ExitCode.OK:
+    check_after_the_last_test(session)
+    if session.exitstatus != pytest.ExitCode.OK:
         return
 
     late = over_budget(_durations, session.config.getoption("--slow-test-seconds"))
@@ -124,17 +129,38 @@ def _record_repair_notices(request, monkeypatch):
     monkeypatch.setattr(ir.IssueRegistry, "async_get_or_create", recording)
 
 
+@pytest.fixture(autouse=True)
+def no_deprecation_reported():
+    """Fail a test during which Home Assistant reported the integration.
+
+    What arrived before it fails it too: a deprecated constant reports while
+    the tests are collected, and the first test of a run - or of each xdist
+    worker - is where that can still fail something. Autouse here, above the
+    test modules, so pytest sets it up before their fixtures and hass: it
+    outlasts Home Assistant and also sees what it reports while stopping.
+    That holds while no autouse fixture in this file asks for hass; within one
+    file pytest orders autouse fixtures by name.
+    """
+    REPORTS.check("before this test, outside any test")
+    yield
+    REPORTS.check("during this test")
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item):
-    """Fail the test that raised a notice without its texts.
+    """Fail the test that raised a notice without its texts, or that stopped
+    the deprecation check hearing reports.
 
     A notice with a misspelt placeholder or no text at all passed every other
     check. Failed here rather than in the fixture's teardown: a fixture error
-    says nothing to the mutation runs.
+    says nothing to the mutation runs. The logging is checked here too, while
+    the test's fixtures still hold: caplog puts the levels back at its own
+    teardown.
     """
     result = yield
     problems = _notice_text_problems(item.stash.get(RAISED_NOTICES, []))
     assert not problems, "\n".join(problems)
+    assert_listening()
     return result
 
 
