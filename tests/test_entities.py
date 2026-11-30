@@ -33,6 +33,8 @@ from custom_components.weishaupt_modbus.weishaupt_modbus_api.write_budget import
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.exceptions import ServiceValidationError
 
+from .ha_common import identifiers_of
+
 
 def _entry(prefix="weishaupt_wbb", postfix="", device_prefix=False, topic_prefix=False):
     return SimpleNamespace(
@@ -314,7 +316,7 @@ def test_the_device_identifier_carries_the_postfix():
         _entry(postfix="keller"), _temperature(), FakeCoordinator()
     )
 
-    assert sensor.device_info["identifiers"] == {
+    assert identifiers_of(sensor.device_info) == {
         ("weishaupt_modbus", "dev_system_keller")
     }
 

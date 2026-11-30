@@ -16,6 +16,8 @@ from homeassistant.components.number import NumberMode
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.exceptions import ServiceValidationError
 
+from .ha_common import identifiers_of
+
 PUMP_DATA = {
     CONF.PREFIX: CONST.DEF_PREFIX,
     CONF.DEVICE_POSTFIX: "",
@@ -83,7 +85,7 @@ def test_the_number_is_a_config_box_from_10_to_100():
     assert number.native_unit_of_measurement == PERCENTAGE
     assert number.entity_category is EntityCategory.CONFIG
     assert number.unique_id == f"{CONST.DEF_PREFIX}webif_leistungsbegrenzung_heizen"
-    assert number.device_info["identifiers"] == {(CONST.DOMAIN, DEVICES.WEBIF)}
+    assert identifiers_of(number.device_info) == {(CONST.DOMAIN, DEVICES.WEBIF)}
     assert number.translation_key == "webif_leistungsbegrenzung_heizen"
 
 

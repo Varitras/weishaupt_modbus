@@ -2,14 +2,16 @@
 
 Names the Home Assistant test plugin where it has to be named (the `hass`
 fixture and a matching Home Assistant install), keeps every test off real hardware,
-checks the texts of every repair notice a test creates, and holds the runtime
-budget per test - see durations.py for why one exists.
+checks the texts of every repair notice a test creates, fails a test during
+which Home Assistant reports the integration (deprecations.py), and holds the
+runtime budget per test - see durations.py for why one exists.
 """
 
 import importlib.util
 import json
 import pathlib
 import re
+import sys
 
 from modbus_connection import IllegalDataAddressError
 from modbus_connection.mock import MockModbusConnection
@@ -18,6 +20,7 @@ import pytest
 from custom_components.weishaupt_modbus.const import CONST
 from homeassistant.helpers import issue_registry as ir
 
+from .deprecations import REPORTS, assert_listening, import_every_module
 from .durations import SLOW_TEST_SECONDS, over_budget
 
 # Home Assistant's own plugin registers itself; the custom-component plugin it
@@ -50,13 +53,45 @@ def pytest_runtest_logreport(report):
     _durations[report.nodeid] = _durations.get(report.nodeid, 0.0) + report.duration
 
 
-def pytest_sessionfinish(session, exitstatus):
-    """Turn a green run red when a test ran far longer than it should.
+def check_after_the_last_test(session):
+    """Fail the run on what no test was there to see.
 
-    Only a green one: a failing suite has more urgent news, and a test that is
-    slow *because* it failed is not the subject here.
+    Reports after the last test's own check, such as from a session
+    fixture torn down with it, and deprecated constants in modules the
+    selected tests never imported, or that do not import at all. A run that
+    already failed is only told: its exit status says more about what went
+    wrong, and nothing is imported over a collection error. Under xdist,
+    only the controller's own imports count here. Kept out of
+    deprecations.py, which the import check also runs where pytest is not
+    installed.
     """
-    if exitstatus != pytest.ExitCode.OK:
+    would_pass = session.exitstatus in (
+        pytest.ExitCode.OK,
+        pytest.ExitCode.NO_TESTS_COLLECTED,
+    )
+    problems = []
+    if would_pass:
+        try:
+            import_every_module()
+        except Exception as error:  # noqa: BLE001 -- any import failure fails the run
+            problems.append(f"importing the integration failed: {error!r}")
+    problems += [record.getMessage() for record in REPORTS.take()]
+    for problem in problems:
+        sys.stderr.write(f"Home Assistant reported after the last test: {problem}\n")
+    if problems and would_pass:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+def pytest_sessionfinish(session):
+    """Turn a green run red on a late deprecation report, or when a test ran
+    far longer than it should.
+
+    The deprecation check goes first: the durations are only judged on a run
+    that is still green, since a failing suite has more urgent news, and a
+    test that is slow *because* it failed is not the subject here.
+    """
+    check_after_the_last_test(session)
+    if session.exitstatus != pytest.ExitCode.OK:
         return
 
     late = over_budget(_durations, session.config.getoption("--slow-test-seconds"))
@@ -124,17 +159,38 @@ def _record_repair_notices(request, monkeypatch):
     monkeypatch.setattr(ir.IssueRegistry, "async_get_or_create", recording)
 
 
+@pytest.fixture(autouse=True)
+def no_deprecation_reported():
+    """Fail a test during which Home Assistant reported the integration.
+
+    What arrived before it fails it too: a deprecated constant reports while
+    the tests are collected, and the first test of a run - or of each xdist
+    worker - is where that can still fail something. Autouse here, above the
+    test modules, so pytest sets it up before their fixtures and hass: it
+    outlasts Home Assistant and also sees what it reports while stopping.
+    That holds while no autouse fixture in this file asks for hass; within one
+    file pytest orders autouse fixtures by name.
+    """
+    REPORTS.check("before this test, outside any test")
+    yield
+    REPORTS.check("during this test")
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item):
-    """Fail the test that raised a notice without its texts.
+    """Fail the test that raised a notice without its texts, or that stopped
+    the deprecation check hearing reports.
 
     A notice with a misspelt placeholder or no text at all passed every other
     check. Failed here rather than in the fixture's teardown: a fixture error
-    says nothing to the mutation runs.
+    says nothing to the mutation runs. The logging is checked here too, while
+    the test's fixtures still hold: caplog puts the levels back at its own
+    teardown.
     """
     result = yield
     problems = _notice_text_problems(item.stash.get(RAISED_NOTICES, []))
     assert not problems, "\n".join(problems)
+    assert_listening()
     return result
 
 

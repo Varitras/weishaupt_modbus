@@ -35,6 +35,7 @@ from homeassistant.const import (
     UnitOfVolumeFlowRate,
 )
 
+from .ha_common import identifiers_of
 from .test_webif_evoblock import ROWS
 
 PUMP_DATA = {
@@ -292,7 +293,7 @@ def test_a_sensor_sits_on_the_web_interface_device_with_an_id_of_its_own(key):
     sensor = _sensor(key, {})
 
     assert sensor.unique_id == f"{CONST.DEF_PREFIX}webif_{key}"
-    assert sensor.device_info["identifiers"] == {(CONST.DOMAIN, DEVICES.WEBIF)}
+    assert identifiers_of(sensor.device_info) == {(CONST.DOMAIN, DEVICES.WEBIF)}
 
 
 @pytest.mark.parametrize(("key", "topic"), [("hochdruck", "WP_"), ("jaz_jahr", "ST_")])

@@ -26,10 +26,24 @@ except ImportError:
         get_diagnostics_for_config_entry,
     )
 
+
+def identifiers_of(device_info):
+    """The identifiers of a DeviceInfo on every supported Home Assistant.
+
+    A dict before 2026.11, a dataclass from then on, and 2026.12 reports
+    reading the dataclass by key as deprecated. Drop the dict branch once the
+    minimum reaches 2026.11.
+    """
+    if isinstance(device_info, dict):
+        return device_info["identifiers"]
+    return device_info.identifiers
+
+
 __all__ = [
     "MockConfigEntry",
     "async_capture_events",
     "async_fire_time_changed",
     "get_diagnostics_for_config_entry",
+    "identifiers_of",
     "mock_restore_cache_with_extra_data",
 ]
