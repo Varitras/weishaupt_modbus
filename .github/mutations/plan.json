@@ -156,15 +156,15 @@
   {
     "label": "migration v10: the unique id must move to the new item name",
     "path": "custom_components/weishaupt_modbus/__init__.py",
-    "old": "            new_unique_id=unique_id_from_parts(entry_data, new_name),\n",
-    "new": "            new_unique_id=old_unique_id,\n",
+    "old": "        new_unique_id = unique_id_from_parts(entry_data, new_name)\n",
+    "new": "        new_unique_id = old_unique_id\n",
     "tests": "relabelled_registers_take_their_history or hand_renamed_entity_keeps_its_id"
   },
   {
     "label": "migration v10: an auto-generated entity id must follow the label",
     "path": "custom_components/weishaupt_modbus/__init__.py",
-    "old": "            new_entity_id=new_entity_id or UNDEFINED,\n",
-    "new": "            new_entity_id=UNDEFINED,\n",
+    "old": "                entity_id, new_unique_id=new_unique_id, new_entity_id=new_entity_id\n",
+    "new": "                entity_id, new_unique_id=new_unique_id\n",
     "tests": "relabelled_registers_take_their_history"
   },
   {

@@ -21,7 +21,6 @@ from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.typing import UNDEFINED
 from homeassistant.util import dt as dt_util, slugify
 
 from .config_flow import ConfigFlow
@@ -463,11 +462,15 @@ def _move_relabelled_entities(hass: HomeAssistant, entry_data: dict) -> None:
                 "%s is taken, %s keeps its entity id", new_entity_id, entity_id
             )
             new_entity_id = None
-        registry.async_update_entity(
-            entity_id,
-            new_unique_id=unique_id_from_parts(entry_data, new_name),
-            new_entity_id=new_entity_id or UNDEFINED,
-        )
+        new_unique_id = unique_id_from_parts(entry_data, new_name)
+        # Two calls rather than a sentinel for "keep the id": Home Assistant
+        # 2026.12 renamed it and reports the old name, which 2026.9 still needs.
+        if new_entity_id:
+            registry.async_update_entity(
+                entity_id, new_unique_id=new_unique_id, new_entity_id=new_entity_id
+            )
+        else:
+            registry.async_update_entity(entity_id, new_unique_id=new_unique_id)
         _LOGGER.warning(
             "Register relabelled: %s is now %s (entity %s -> %s)",
             old_name,
