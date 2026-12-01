@@ -2,19 +2,21 @@
 
 The test suite checks the same, but it needs a test plugin released for that
 Home Assistant. This needs Home Assistant alone, so the look at the next
-release can always run it (.github/workflows/ha-next.yml). From the
-repository root, which has to be on the path for `tests` and
-`custom_components` to import:
+release can always run it (.github/workflows/ha-next.yml).
 
-    PYTHONPATH=. python .github/scripts/import_check.py
+    python .github/scripts/import_check.py
 """
 
 from __future__ import annotations
 
+from pathlib import Path
 import sys
 import warnings
 
-# Importing the tests package installs the check (tests/__init__.py).
+# The repository root, not tests/: `tests.deprecations` is then the module the
+# suite imports too, with the one handler tests/__init__.py installs.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from tests.deprecations import INTEGRATION, REPORTS, import_every_module
 
 

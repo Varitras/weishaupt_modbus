@@ -17,11 +17,14 @@ unit test rather than a network-dependent one.
 
 import importlib.util
 import json
+import logging
 from pathlib import Path
 import re
 
 import pytest
 import yaml
+
+from . import deprecations
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / ".github" / "scripts" / "resolve_phcc.py"
@@ -596,6 +599,16 @@ def test_the_next_release_run_runs_the_whole_suite_and_the_import_check():
     assert 'pytest tests/ -q -m ""' in runs
 
 
+def test_exactly_one_of_suite_and_notice_runs():
+    """With the suite and the closing notice deciding by two conditions, a
+    typo in one skipped both, and the run stayed green on the import check."""
+    steps = {step.get("name"): step for step in _next_steps()}
+    found = "steps.versions.outputs.harness"
+
+    assert steps["Run the tests"]["if"] == f"{found} == 'true'"
+    assert steps["Say what did not run"]["if"] == f"{found} != 'true'"
+
+
 def test_the_next_release_run_installs_the_modbus_stack_its_release_pins():
     """The same mistake the test lanes guard against: requirements.txt's
     lower bound leaves a newer modbus-connection than the release pins."""
@@ -617,5 +630,33 @@ def test_the_next_release_run_fails_a_final_release_without_test_plugin():
     step = next(s for s in _next_steps() if s.get("name") == "Say what did not run")
 
     assert step["env"]["FINAL"] == "${{ steps.versions.outputs.final }}"
-    assert 'if [[ "$FINAL" == true ]]' in step["run"]
+    assert 'if [[ "$FINAL" == true' in step["run"]
     assert "exit 1" in step["run"]
+
+
+def test_the_next_release_run_can_be_made_red_on_purpose():
+    """The proof that the run can fail, without a commit made red on
+    purpose: a dispatch input plants a report. Its wording has to be one the
+    check recognises, or the proof stays green."""
+    workflow = yaml.safe_load(NEXT_WORKFLOW.read_text(encoding="utf-8"))
+    prove_red = workflow[True]["workflow_dispatch"]["inputs"]["prove_red"]
+    steps = workflow["jobs"]["next"]["steps"]
+    names = [step.get("name") for step in steps]
+    plant = steps[names.index("Plant a deprecation report")]
+    planted = re.search(r'"(Detected that custom integration [^"]+)"', plant["run"])
+
+    assert prove_red["type"] == "boolean"
+    assert prove_red["default"] is False
+    assert plant["if"] == "inputs.prove_red"
+    assert names.index("Plant a deprecation report") < names.index("Run the tests")
+    assert "tests/test_planted_report.py" in plant["run"]
+    unrun = steps[names.index("Say what did not run")]
+    assert unrun["env"]["PROVE_RED"] == "${{ inputs.prove_red }}"
+    assert '"$PROVE_RED" == true' in unrun["run"], (
+        "without a test plugin the planted test never runs, and the proof ends green"
+    )
+    message = planted.group(1).replace("$domain", deprecations.INTEGRATION)
+    record = logging.LogRecord(
+        "homeassistant.helpers.frame", logging.WARNING, __file__, 1, message, None, None
+    )
+    assert deprecations.is_report(record), message
