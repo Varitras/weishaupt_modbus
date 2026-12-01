@@ -427,10 +427,13 @@ def test_the_suite_fails_on_reports_where_they_happen(
     ],
 )
 def test_a_report_after_the_last_test_keeps_a_more_telling_exit_status(
-    before: pytest.ExitCode, after: pytest.ExitCode
+    before: pytest.ExitCode,
+    after: pytest.ExitCode,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The mutation run (.github/scripts/mutate.py) tells the exit codes
     apart."""
+    monkeypatch.setattr(conftest, "import_every_module", lambda: None)
     _a_report()
     session = SimpleNamespace(exitstatus=before)
     conftest.check_after_the_last_test(session)  # type: ignore[arg-type]
