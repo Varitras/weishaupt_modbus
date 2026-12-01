@@ -599,6 +599,16 @@ def test_the_next_release_run_runs_the_whole_suite_and_the_import_check():
     assert 'pytest tests/ -q -m ""' in runs
 
 
+def test_exactly_one_of_suite_and_notice_runs():
+    """With the suite and the closing notice deciding by two conditions, a
+    typo in one skipped both, and the run stayed green on the import check."""
+    steps = {step.get("name"): step for step in _next_steps()}
+    found = "steps.versions.outputs.harness"
+
+    assert steps["Run the tests"]["if"] == f"{found} == 'true'"
+    assert steps["Say what did not run"]["if"] == f"{found} != 'true'"
+
+
 def test_the_next_release_run_installs_the_modbus_stack_its_release_pins():
     """The same mistake the test lanes guard against: requirements.txt's
     lower bound leaves a newer modbus-connection than the release pins."""
