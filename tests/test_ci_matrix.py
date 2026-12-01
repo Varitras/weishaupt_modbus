@@ -24,6 +24,8 @@ import re
 import pytest
 import yaml
 
+from homeassistant import components
+
 from . import deprecations
 
 REPO = Path(__file__).resolve().parents[1]
@@ -500,6 +502,37 @@ def test_each_test_lane_installs_the_modbus_stack_its_home_assistant_pins():
     assert "core_modbus_requirements.py --verify" in joined, (
         "installing is not enough: the versions have to be checked afterwards"
     )
+
+
+def _core_requirements_behind(dependencies: list[str]) -> dict[str, list[str]]:
+    """Each core integration the manifest depends on, directly or through
+    another, with the requirements its own manifest names."""
+    core = Path(components.__path__[0])
+    pending, found = list(dependencies), {}
+    while pending:
+        domain = pending.pop()
+        manifest = core / domain / "manifest.json"
+        if domain in found or not manifest.exists():
+            continue
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        found[domain] = data.get("requirements", [])
+        pending += data.get("dependencies", [])
+    return found
+
+
+def test_the_modbus_pins_are_all_a_home_assistant_dependency_needs():
+    """Neither Home Assistant nor its test plugin installs what a core
+    integration this one depends on requires; every lane installs only core
+    modbus's pins (core_modbus_requirements.py). A further dependency with
+    requirements of its own would leave the integration failing to import."""
+    manifest = json.loads(
+        (REPO / "custom_components/weishaupt_modbus/manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    behind = _core_requirements_behind(manifest["dependencies"])
+
+    assert {domain for domain, needs in behind.items() if needs} == {"modbus"}, behind
 
 
 def test_every_workflow_runs_on_pull_requests_and_pushes_to_main_only():
