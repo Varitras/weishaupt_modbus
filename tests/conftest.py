@@ -168,8 +168,9 @@ def no_deprecation_reported():
     worker - is where that can still fail something. Autouse here, above the
     test modules, so pytest sets it up before their fixtures and hass: it
     outlasts Home Assistant and also sees what it reports while stopping.
-    That holds while no autouse fixture in this file asks for hass; within one
-    file pytest orders autouse fixtures by name.
+    That holds while no other autouse fixture beside it requests hass,
+    directly or through enable_custom_integrations: in one file pytest orders
+    autouse fixtures by name.
     """
     REPORTS.check("before this test, outside any test")
     yield
