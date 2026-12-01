@@ -12,6 +12,13 @@ on:
   schedule:
     - cron: "43 5 * * 1"
   workflow_dispatch:
+    inputs:
+      prove_red:
+        # Proves this run can fail without a commit made red on purpose,
+        # which the suite's own checks would stop before it is pushed.
+        description: Plant a deprecation report; the run must end red
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/ha-next.yml
@@ -101,9 +108,23 @@ jobs:
         run: |
           pip install $(python .github/scripts/core_modbus_requirements.py)
           python .github/scripts/core_modbus_requirements.py --verify
+      # Collected only when a test plugin exists for the release; without
+      # one the last step ends the run red instead, as the proof did not run.
+      - name: Plant a deprecation report
+        if: inputs.prove_red
+        # The wording is one tests/deprecations.py matches.
+        run: |
+          domain=$(jq -r .domain custom_components/weishaupt_modbus/manifest.json)
+          cat > tests/test_planted_report.py <<EOF
+          import logging
+
+
+          def test_planted_report():
+              logging.getLogger("homeassistant.helpers.frame").warning(
+                  "Detected that custom integration '$domain' uses a planted call"
+              )
+          EOF
       - name: Import every module
-        env:
-          PYTHONPATH: ${{ github.workspace }}
         run: python .github/scripts/import_check.py
       # -m "" cancels the `-m "not e2e"` default from pyproject.toml. The
       # secret-scan controls skip here: no gitleaks, and nothing about them
@@ -116,11 +137,13 @@ jobs:
         env:
           HOMEASSISTANT: ${{ steps.versions.outputs.homeassistant }}
           FINAL: ${{ steps.versions.outputs.final }}
+          PROVE_RED: ${{ inputs.prove_red }}
         # Red for a final release: a test plugin that stopped coming would
         # otherwise leave this run green on an ever older Home Assistant.
+        # Red too when asked to prove red: the planted test never ran.
         run: |
           message="No test plugin for Home Assistant $HOMEASSISTANT: only the import check ran"
-          if [[ "$FINAL" == true ]]; then
+          if [[ "$FINAL" == true || "$PROVE_RED" == true ]]; then
             echo "::error::$message"
             exit 1
           fi
