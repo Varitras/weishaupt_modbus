@@ -142,15 +142,15 @@ out rather than failing the dialog; so are two circuits the overview links to
 one address.
 Each of the two pages Info lists has an interval of its own, and the settings
 pages share one; all three are 15 minutes
-unless set otherwise. An entry added before 2.1.2b3 reads them after
-**Reconfigure**.
+unless set otherwise. An entry added with 2.1.1 or earlier, or with a beta
+before 2.1.2b3, reads them after **Reconfigure**.
 
 On a WBB and an Evoblock, *Wärmepumpe › Modulation* sets the heat pump's
 output while the hot water loads: Automatik, or a fixed 50 to 100 %. It is
 off unless switched on in the web interface entry's options, as it costs a
 page more; then it is read once an hour and offered as a choice to set. An
-entry added before 2.1.2b3 shows the switch after **Reconfigure** once,
-where the controller offers the page.
+entry added with 2.1.1 or earlier, or with a beta before 2.1.2b3, shows the
+switch after **Reconfigure** once, where the controller offers the page.
 
 The controller's web server is slow and now and then answers with an
 incomplete page, so the integration asks little: one request at a time, at
