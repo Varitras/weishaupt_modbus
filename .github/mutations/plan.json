@@ -6774,5 +6774,103 @@
     "old": "    if layout is W2Layout.ABSENT:\n        # Kept: whichever layout the next load confirms gets its own back.\n        return\n",
     "new": "",
     "tests": "layout_left_open_keeps_the_ep_entries"
+  },
+  {
+    "label": "band reads: a band whole again must drop its learned runs",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "        return BandReading(\n            BandState.WHOLE, values=values_of(self.component, self._addresses)\n        )\n",
+    "new": "        return BandReading(\n            BandState.WHOLE,\n            previous.runs,\n            values=values_of(self.component, self._addresses),\n        )\n",
+    "tests": "whole_again_drops_its_runs"
+  },
+  {
+    "label": "band reads: an absent band must not be probed register by register again",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "        if not self._may_fall_back or previous.state is BandState.ABSENT:\n",
+    "new": "        if not self._may_fall_back:\n",
+    "tests": "stays_absent_at_one_request"
+  },
+  {
+    "label": "band reads: a one-register band refused must not be asked twice",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "        self._may_fall_back = may_fall_back and len(self._addresses) > 1\n",
+    "new": "        self._may_fall_back = may_fall_back\n",
+    "tests": "one_register_band_refused_is_asked_once"
+  },
+  {
+    "label": "band reads: a refused run must send the band back to single reads",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "            except ModbusExceptionError:\n                return None\n",
+    "new": "            except ModbusExceptionError:\n                continue\n",
+    "tests": "refused_run_is_learned_again"
+  },
+  {
+    "label": "band reads: a stretch of three registers must be read as two and one",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "    if last - first + 1 != BUSY_WIDTH:\n        return (run,)\n",
+    "new": "    if True:\n        return (run,)\n",
+    "tests": "three_register_run or runs_split"
+  },
+  {
+    "label": "device: a failed poll must not commit any band state",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
+    "old": "            served[band] = await reader.read(\n                self._host_lock, BAND_TIMEOUT_SECONDS, self.states[band]\n            )\n",
+    "new": "            served[band] = await reader.read(\n                self._host_lock, BAND_TIMEOUT_SECONDS, self.states[band]\n            )\n            self.states[band] = served[band]\n",
+    "tests": "link_drop_during_single_reads"
+  },
+  {
+    "label": "device: served must mean the row's own register, not its band",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
+    "old": "        return item.address in self.states[band_of(item.address)].values\n",
+    "new": "        return self.states[band_of(item.address)].state is not BandState.ABSENT\n",
+    "tests": "only_if_served_row_inside_a_partly_served_band"
+  },
+  {
+    "label": "band reads: a pump serving every band must not be asked twice per band",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "    async with host_lock, asyncio.timeout(timeout_seconds):\n        await component.async_update()\n",
+    "new": "    async with host_lock, asyncio.timeout(timeout_seconds):\n        await component.async_update()\n        await component.async_update()\n",
+    "tests": "wbb_reads_the_same_requests"
+  },
+  {
+    "label": "device: a partly served system band must still fail the poll",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
+    "old": "            may_fall_back=band != SYSTEM_BAND,\n",
+    "new": "            may_fall_back=True,\n",
+    "tests": "partly_served_system_band"
+  },
+  {
+    "label": "band reads: only a code-2 refusal of 43110 may mean the shorter pump block",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "        except IllegalDataAddressError:\n            return True\n        except ModbusExceptionError:\n            return False\n",
+    "new": "        except ModbusExceptionError:\n            return True\n",
+    "tests": "43110_refused_with_another_code"
+  },
+  {
+    "label": "device: the pump band must never be read register by register",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
+    "old": "        if band == PUMP_BAND:\n",
+    "new": "        if False:\n",
+    "tests": "pump_band_is_never_read_register_by_register"
+  },
+  {
+    "label": "band reads: the shorter pump block must be read one register lower",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "    one_lower.address -= 1\n",
+    "new": "    one_lower.address -= 0\n",
+    "tests": "short_pump_block_is_read_one_lower"
+  },
+  {
+    "label": "band reads: the start mode must show nothing on the shorter pump block",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "        served = [row for row in rows if row.address != ROW_THE_SHORTER_BAND_LACKS]\n",
+    "new": "        served = list(rows)\n",
+    "tests": "short_pump_block_is_read_one_lower"
+  },
+  {
+    "label": "table: no row in the pump band may be writable",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/hpconst.py",
+    "old": "    ModbusItem(address=43104, name=\"Sollwert Pumpe Leistung Heizen\", format=FORMATS.PERCENTAGE, type=TYPES.NUMBER_RO,",
+    "new": "    ModbusItem(address=43104, name=\"Sollwert Pumpe Leistung Heizen\", format=FORMATS.PERCENTAGE, type=TYPES.NUMBER,",
+    "tests": "no_writable_row_lies_in_the_pump_band"
   }
 ]

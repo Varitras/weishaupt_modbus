@@ -217,12 +217,14 @@ async def test_a_link_drop_during_single_reads_commits_nothing(pump, wsb8):
     before = pump.states[OUTPUTS]
     values = {a: _row(pump, a).state for a in range(35101, 35109)}
     refuse_registers(wsb8, "input", [35102])
+    refuse_band(wsb8, 34101)  # read before the outputs, in the same poll
     wsb8.fail_read(35107, ModbusConnectionError("link down"), register_type="input")
 
     with pytest.raises(ModbusConnectionError):
         await pump.async_update()
 
     assert pump.states[OUTPUTS] == before
+    assert pump.states[SECOND_HEAT_SOURCE].state is BandState.WHOLE
     assert {a: _row(pump, a).state for a in range(35101, 35109)} == values
 
 
@@ -266,11 +268,13 @@ async def test_a_partly_served_system_band_is_still_a_failed_poll(pump, unit):
     unit.load_raw({"input": {30001: 123}})
     await pump.async_update()
     refuse_registers(unit, "input", [30003])
+    since = len(unit.read_events)
 
     with pytest.raises(SystemBandRefused):
         await pump.async_update()
 
     assert _row(pump, 30001).state == 123
+    assert _events(unit, (30001, 30006), since) == [(30001, 6)], "asked singly"
 
 
 # The pump block of a WSB 8 and a WGB 8 ends at 43109: they lack the start
@@ -391,3 +395,13 @@ async def test_a_dead_link_under_the_shorter_pump_read_is_raised(pump, unit, fai
 
     assert pump.states[PUMP_BAND].state is BandState.WHOLE
     assert _row(pump, 43104).state == 77
+
+
+async def test_a_one_register_band_refused_is_asked_once(pump, unit):
+    """Asking 33126 again on its own would send the same request twice."""
+    refuse_band(unit, 33126)
+
+    await pump.async_update()
+
+    assert _events(unit, (33126, 33126)) == [(33126, 1)]
+    assert pump.states[(33126, 33126)].state is BandState.ABSENT
