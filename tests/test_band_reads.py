@@ -1,0 +1,242 @@
+"""Bands the controller serves only in part.
+
+A WSB 8 lacks H1.4/H1.5 (35105/35106) and their configurations
+(45105/45106); every other register of those bands answers. Read as one
+block, the whole band was refused and every row in it went missing.
+"""
+
+import asyncio
+import copy
+
+from modbus_connection import ModbusConnectionError
+from modbus_connection.mock import MockModbusConnection
+import pytest
+
+from custom_components.weishaupt_modbus.weishaupt_modbus_api import hpconst
+from custom_components.weishaupt_modbus.weishaupt_modbus_api.band_reads import (
+    BandState,
+    runs_of,
+)
+from custom_components.weishaupt_modbus.weishaupt_modbus_api.device import (
+    WeishauptHeatPump,
+    band_of,
+)
+from custom_components.weishaupt_modbus.weishaupt_modbus_api.exceptions import (
+    SystemBandRefused,
+)
+from custom_components.weishaupt_modbus.weishaupt_modbus_api.write_budget import (
+    WriteBudget,
+)
+
+from .pump_refusals import refuse_band, refuse_registers, serve_registers
+
+OUTPUTS = band_of(35101)
+TERMINALS = band_of(45101)
+SECOND_HEAT_SOURCE = band_of(34101)
+MISSING_OUTPUTS = (35105, 35106)
+MISSING_TERMINALS = (45105, 45106)
+# A full table's poll on a pump that serves every band, recorded on the
+# release before this fallback: one block per band, in table-row order.
+WBB_POLL = [
+    ("input", 30001, 6), ("holding", 40001, 2), ("input", 33101, 11),
+    ("input", 33126, 1), ("holding", 43101, 10), ("input", 32101, 2),
+    ("holding", 42101, 5), ("input", 31101, 6), ("holding", 41101, 12),
+    ("input", 31201, 6), ("holding", 41201, 12), ("input", 31301, 6),
+    ("holding", 41301, 12), ("input", 31401, 6), ("holding", 41401, 12),
+    ("input", 31501, 6), ("holding", 41501, 12), ("input", 34101, 7),
+    ("holding", 44101, 1), ("holding", 44102, 1), ("holding", 44103, 1),
+    ("holding", 44104, 1), ("holding", 44105, 1), ("holding", 44106, 1),
+    ("input", 36101, 4), ("input", 36201, 4), ("input", 36301, 4),
+    ("input", 36401, 4), ("input", 36501, 4), ("input", 36601, 4),
+    ("input", 36701, 4), ("input", 36801, 1), ("input", 35101, 8),
+    ("holding", 45101, 8),
+]  # fmt: skip
+
+
+@pytest.fixture
+def unit():
+    return MockModbusConnection().for_unit(1)
+
+
+@pytest.fixture
+def pump(unit):
+    items = [copy.deepcopy(item) for group in hpconst.DEVICELISTS for item in group]
+    return WeishauptHeatPump(
+        unit, items, WriteBudget(warn_at=0, limit=0), asyncio.Lock()
+    )
+
+
+# Made-up words a WSB 8 could show: digital words on the outputs, function
+# codes on the terminals.
+IO_WORDS = {
+    "input": dict.fromkeys(range(35101, 35109), 32778),
+    "holding": dict.fromkeys(range(45101, 45109), 3),
+}
+
+
+@pytest.fixture
+def wsb8(unit):
+    """The I/O bands with the WSB 8's four missing registers refused."""
+    unit.load_raw(IO_WORDS)
+    refuse_registers(unit, "input", MISSING_OUTPUTS)
+    refuse_registers(unit, "holding", MISSING_TERMINALS)
+    return unit
+
+
+def _row(pump, address):
+    return next(item for item in pump.items if item.address == address)
+
+
+def _events(unit, band, since=0):
+    first, last = band
+    return [
+        (event.address, event.count)
+        for event in unit.read_events[since:]
+        if first <= event.address <= last
+    ]
+
+
+def test_runs_split_a_stretch_of_three():
+    assert runs_of([1, 2, 3, 5, 6, 7, 8, 10]) == (
+        (1, 2),
+        (3, 3),
+        (5, 8),
+        (10, 10),
+    )
+
+
+def _shown(pump, address):
+    row = _row(pump, address)
+    return row.state, row.is_invalid, row.is_off
+
+
+async def test_a_band_missing_two_registers_shows_the_rest(pump, wsb8):
+    whole_unit = MockModbusConnection().for_unit(1)
+    whole_unit.load_raw(IO_WORDS)
+    whole = WeishauptHeatPump(
+        whole_unit,
+        [copy.deepcopy(item) for item in pump.items],
+        WriteBudget(warn_at=0, limit=0),
+        asyncio.Lock(),
+    )
+    await whole.async_update()
+
+    await pump.async_update()
+
+    served = (*range(35101, 35105), 35107, 35108, *range(45101, 45105), 45107, 45108)
+    for address in served:
+        assert _shown(pump, address) == _shown(whole, address), address
+        assert _row(pump, address).state is not None, address
+    for address in (*MISSING_OUTPUTS, *MISSING_TERMINALS):
+        assert _row(pump, address).state is None, address
+        assert _row(pump, address).is_invalid is True, address
+    assert pump.states[OUTPUTS].state is BandState.PARTIAL
+
+
+async def test_the_next_poll_reads_the_learned_runs(pump, wsb8):
+    await pump.async_update()
+    since = len(wsb8.read_events)
+
+    await pump.async_update()
+
+    assert _events(wsb8, OUTPUTS, since) == [(35101, 8), (35101, 4), (35107, 2)]
+
+
+async def test_a_refused_run_is_learned_again(pump, wsb8):
+    await pump.async_update()
+    refuse_registers(wsb8, "input", [35102])
+
+    await pump.async_update()
+
+    assert pump.states[OUTPUTS].runs == ((35101, 35101), (35103, 35104), (35107, 35108))
+    assert _row(pump, 35102).is_invalid is True
+
+
+async def test_a_band_whole_again_drops_its_runs(pump, wsb8):
+    await pump.async_update()
+    serve_registers(wsb8, "input", MISSING_OUTPUTS)
+    since = len(wsb8.read_events)
+
+    await pump.async_update()
+
+    assert _events(wsb8, OUTPUTS, since) == [(35101, 8)]
+    assert pump.states[OUTPUTS].state is BandState.WHOLE
+    assert pump.states[OUTPUTS].runs == ()
+
+
+async def test_a_band_without_any_register_stays_absent_at_one_request(pump, unit):
+    """A WBB without a second heat source: today's cost, one request a poll."""
+    refuse_band(unit, 34101)
+    await pump.async_update()
+
+    for _ in range(3):
+        since = len(unit.read_events)
+        await pump.async_update()
+        assert _events(unit, SECOND_HEAT_SOURCE, since) == [(34101, 7)]
+    assert pump.states[SECOND_HEAT_SOURCE].state is BandState.ABSENT
+
+
+async def test_a_three_register_run_is_read_as_two_and_one(pump, unit):
+    refuse_registers(unit, "input", [35104, 35108])
+
+    await pump.async_update()
+    await pump.async_update()
+
+    assert pump.states[OUTPUTS].runs == (
+        (35101, 35102),
+        (35103, 35103),
+        (35105, 35106),
+        (35107, 35107),
+    )
+    assert all(count != 3 for _, count in _events(unit, OUTPUTS))
+
+
+async def test_single_and_run_reads_decode_like_the_band(pump, unit):
+    """0x800A is a digital input's off word, 0x8000 no reading."""
+    unit.load_raw({"input": {35101: 0x800A, 35102: 0x8000}})
+    await pump.async_update()
+    whole = [(_row(pump, a).state, _row(pump, a).is_invalid) for a in (35101, 35102)]
+    refuse_registers(unit, "input", MISSING_OUTPUTS)
+
+    await pump.async_update()
+    single = [(_row(pump, a).state, _row(pump, a).is_invalid) for a in (35101, 35102)]
+    await pump.async_update()
+    run = [(_row(pump, a).state, _row(pump, a).is_invalid) for a in (35101, 35102)]
+
+    assert single == whole
+    assert run == whole
+
+
+async def test_a_link_drop_during_single_reads_commits_nothing(pump, wsb8):
+    await pump.async_update()
+    before = pump.states[OUTPUTS]
+    values = {a: _row(pump, a).state for a in range(35101, 35109)}
+    refuse_registers(wsb8, "input", [35102])
+    wsb8.fail_read(35107, ModbusConnectionError("link down"), register_type="input")
+
+    with pytest.raises(ModbusConnectionError):
+        await pump.async_update()
+
+    assert pump.states[OUTPUTS] == before
+    assert {a: _row(pump, a).state for a in range(35101, 35109)} == values
+
+
+async def test_a_wbb_reads_the_same_requests_as_before(pump, unit):
+    """Guard: a pump serving every band asks exactly what it asked before."""
+    await pump.async_update()
+
+    assert [
+        (event.register_type, event.address, event.count) for event in unit.read_events
+    ] == WBB_POLL
+
+
+async def test_a_partly_served_system_band_is_still_a_failed_poll(pump, unit):
+    """Guard: every Weishaupt serves 30001-30006 whole."""
+    unit.load_raw({"input": {30001: 123}})
+    await pump.async_update()
+    refuse_registers(unit, "input", [30003])
+
+    with pytest.raises(SystemBandRefused):
+        await pump.async_update()
+
+    assert _row(pump, 30001).state == 123

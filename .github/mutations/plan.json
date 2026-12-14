@@ -233,8 +233,8 @@
   {
     "label": "device: a refused band must be marked absent",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "            self._mark_absent(band)\n            return\n",
-    "new": "            return\n",
+    "old": "            else:\n                _mark_absent(row)\n",
+    "new": "            else:\n                pass\n",
     "tests": "refused_band_is_absent"
   },
   {
@@ -450,7 +450,7 @@
   {
     "label": "device: a refused system band must fail the poll",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "        if SYSTEM_BAND in served and served[SYSTEM_BAND] is None:\n",
+    "old": "        if system is not None and system.state is not BandState.WHOLE:\n",
     "new": "        if False:\n",
     "tests": "refused_system_band_is_a_failed_poll"
   },
@@ -499,8 +499,8 @@
   {
     "label": "device: a poll must not touch the rows before it has succeeded as a whole",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "            served[band] = component\n",
-    "new": "            served[band] = component\n            for row in self._rows[band]:\n                _apply(row, getattr(component, _field_name(row)))\n",
+    "old": "            served[band] = await reader.read(\n                self._host_lock, BAND_TIMEOUT_SECONDS, self.states[band]\n            )\n",
+    "new": "            served[band] = await reader.read(\n                self._host_lock, BAND_TIMEOUT_SECONDS, self.states[band]\n            )\n            self._publish(band, served[band])\n",
     "tests": "fails_halfway_leaves_every_row"
   },
   {
@@ -1219,9 +1219,9 @@
   },
   {
     "label": "device: a poll reads while the web interface holds the controller",
-    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "                async with self._host_lock, asyncio.timeout(BAND_TIMEOUT_SECONDS):\n                    await component.async_update()\n",
-    "new": "                async with asyncio.Lock(), asyncio.timeout(BAND_TIMEOUT_SECONDS):\n                    await component.async_update()\n",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "        async with host_lock, asyncio.timeout(timeout_seconds):\n            await component.async_update()\n",
+    "new": "        async with asyncio.Lock(), asyncio.timeout(timeout_seconds):\n            await component.async_update()\n",
     "tests": "poll_waits_while_the_web_interface_holds"
   },
   {
@@ -2122,16 +2122,16 @@
   },
   {
     "label": "device: the band time limit counts the wait for the web interface",
-    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "                async with self._host_lock, asyncio.timeout(BAND_TIMEOUT_SECONDS):\n",
-    "new": "                async with asyncio.timeout(BAND_TIMEOUT_SECONDS), self._host_lock:\n",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "        async with host_lock, asyncio.timeout(timeout_seconds):\n",
+    "new": "        async with asyncio.timeout(timeout_seconds), host_lock:\n",
     "tests": "does_not_time_the_poll_out"
   },
   {
     "label": "device: a band read that hangs is never cut off",
-    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "                async with self._host_lock, asyncio.timeout(BAND_TIMEOUT_SECONDS):\n",
-    "new": "                async with self._host_lock:\n",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "        async with host_lock, asyncio.timeout(timeout_seconds):\n",
+    "new": "        async with host_lock:\n",
     "tests": "never_answers_is_cut_off"
   },
   {
@@ -2332,9 +2332,9 @@
   },
   {
     "label": "controller access: a band is read under a lock of its own",
-    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "                async with self._host_lock, asyncio.timeout(BAND_TIMEOUT_SECONDS):\n                    await component.async_update()\n",
-    "new": "                async with asyncio.Lock(), asyncio.timeout(BAND_TIMEOUT_SECONDS):\n                    await component.async_update()\n",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "        async with host_lock, asyncio.timeout(timeout_seconds):\n            await component.async_update()\n",
+    "new": "        async with asyncio.Lock(), asyncio.timeout(timeout_seconds):\n            await component.async_update()\n",
     "tests": "every_request_to_the_controller_holds_the_host_lock"
   },
   {
@@ -2781,15 +2781,15 @@
   {
     "label": "controller access: the pump writes after letting go of the lock",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "        async with self._host_lock:\n            try:\n                await component.write(_field_name(item), word)\n",
-    "new": "        async with self._host_lock:\n            writing = component.write(_field_name(item), word)\n        if True:\n            try:\n                await writing\n",
+    "old": "        async with self._host_lock:\n            try:\n                await component.write(field_name(item.address), word)\n",
+    "new": "        async with self._host_lock:\n            writing = component.write(field_name(item.address), word)\n        if True:\n            try:\n                await writing\n",
     "tests": "a_write_waits_while_the_web_interface_holds_the_controller"
   },
   {
     "label": "controller access: the pump polls after letting go of the lock",
-    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "                async with self._host_lock, asyncio.timeout(BAND_TIMEOUT_SECONDS):\n                    await component.async_update()\n",
-    "new": "                async with self._host_lock:\n                    updating = component.async_update()\n                async with asyncio.timeout(BAND_TIMEOUT_SECONDS):\n                    await updating\n",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "        async with host_lock, asyncio.timeout(timeout_seconds):\n            await component.async_update()\n",
+    "new": "        async with host_lock:\n            updating = component.async_update()\n        async with asyncio.timeout(timeout_seconds):\n            await updating\n",
     "tests": "a_poll_waits_while_the_web_interface_holds_the_controller"
   },
   {
@@ -2823,8 +2823,8 @@
   {
     "label": "controller access: a write made under the lock is sent after it",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "        async with self._host_lock:\n            try:\n                await component.write(_field_name(item), word)\n",
-    "new": "        async with self._host_lock:\n            writing = component.write(_field_name(item), word)\n        if True:\n            try:\n                await writing\n",
+    "old": "        async with self._host_lock:\n            try:\n                await component.write(field_name(item.address), word)\n",
+    "new": "        async with self._host_lock:\n            writing = component.write(field_name(item.address), word)\n        if True:\n            try:\n                await writing\n",
     "tests": "every_request_is_awaited_where_it_is_made"
   },
   {
@@ -4272,15 +4272,15 @@
   {
     "label": "device: a band refused is told at debug only",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "                    _LOGGER.info(\"Registers %d-%d not served: %s\", *band, kind)\n",
-    "new": "                    _LOGGER.debug(\"Registers %d-%d not served: %s\", *band, kind)\n",
+    "old": "            _LOGGER.info(\"Registers %d-%d not served: %s\", *band, reading.refusal)\n",
+    "new": "            _LOGGER.debug(\"Registers %d-%d not served: %s\", *band, reading.refusal)\n",
     "tests": "going_and_coming_back_is_logged_once_each"
   },
   {
     "label": "device: every band served is told as served again",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "        if not self.present[band]:\n            _LOGGER.info(\"Registers %d-%d served again\", *band)\n",
-    "new": "        if True:\n            _LOGGER.info(\"Registers %d-%d served again\", *band)\n",
+    "old": "        if was_absent and not is_absent:\n            _LOGGER.info(\"Registers %d-%d served again\", *band)\n",
+    "new": "        if not is_absent:\n            _LOGGER.info(\"Registers %d-%d served again\", *band)\n",
     "tests": "going_and_coming_back_is_logged_once_each"
   },
   {
@@ -4314,8 +4314,8 @@
   {
     "label": "device: a refused band wipes a write it did not read",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "        for row in self._rows[band]:\n            if self._superseded(row):\n                continue\n            row.state = None\n",
-    "new": "        for row in self._rows[band]:\n            row.state = None\n",
+    "old": "        for row in self._rows[band]:\n            if self._superseded(row):\n                continue\n            if row.address in reading.values:\n",
+    "new": "        for row in self._rows[band]:\n            if row.address in reading.values:\n",
     "tests": "survives_its_band_being_refused"
   },
   {

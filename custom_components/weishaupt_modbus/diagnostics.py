@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 
 from .configentry import MyConfigEntry, WebifConfigEntry, is_web_interface
 from .const import CONF
+from .weishaupt_modbus_api.band_reads import BandState
 
 # Shown as stored; every other key is hidden. Host, prefix, postfix and the
 # map's file name are free text the user typed or chose, a family name or a
@@ -49,7 +50,8 @@ async def async_get_config_entry_diagnostics(
             "failed_polls": coordinator.failed_polls,
         },
         "bands": {
-            f"{low}-{high}": served for (low, high), served in device.present.items()
+            f"{low}-{high}": reading.state is not BandState.ABSENT
+            for (low, high), reading in device.states.items()
         },
         "registers": [
             {

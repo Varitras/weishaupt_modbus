@@ -32,6 +32,7 @@ from custom_components.weishaupt_modbus.const import (
 from custom_components.weishaupt_modbus.coordinator import WeishauptModbusCoordinator
 from custom_components.weishaupt_modbus.items import ModbusItem
 from custom_components.weishaupt_modbus.weishaupt_modbus_api import device, hpconst
+from custom_components.weishaupt_modbus.weishaupt_modbus_api.band_reads import BandState
 from custom_components.weishaupt_modbus.weishaupt_modbus_api.device import (
     BANDS,
     HOLDING_REGISTERS,
@@ -370,7 +371,7 @@ async def test_a_refused_band_is_absent_and_the_others_still_read(pump, unit):
 
     await pump.async_update()
 
-    assert pump.present[band_of(SECOND_HEAT_SOURCE_STATUS)] is False
+    assert pump.states[band_of(SECOND_HEAT_SOURCE_STATUS)].state is BandState.ABSENT
     assert _row(pump, SECOND_HEAT_SOURCE_STATUS).state is None
     assert _row(pump, SECOND_HEAT_SOURCE_STATUS).is_invalid is True
     assert _row(pump, OUTSIDE_TEMPERATURE).state == 123
@@ -383,7 +384,7 @@ async def test_any_exception_code_means_absent(pump, unit):
 
     await pump.async_update()
 
-    assert pump.present[band_of(SECOND_HEAT_SOURCE_STATUS)] is False
+    assert pump.states[band_of(SECOND_HEAT_SOURCE_STATUS)].state is BandState.ABSENT
 
 
 async def test_a_poll_that_fails_halfway_leaves_every_row_as_it_was(pump, unit):
@@ -431,7 +432,7 @@ async def test_a_band_that_answers_again_is_present_again(pump, unit):
 
     await pump.async_update()
 
-    assert pump.present[band_of(SECOND_HEAT_SOURCE_STATUS)] is True
+    assert pump.states[band_of(SECOND_HEAT_SOURCE_STATUS)].state is BandState.WHOLE
     assert _row(pump, SECOND_HEAT_SOURCE_STATUS).state == 3
 
 
