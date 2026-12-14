@@ -197,19 +197,25 @@ async def test_a_three_register_run_is_read_as_two_and_one(pump, unit):
 
 
 async def test_single_and_run_reads_decode_like_the_band(pump, unit):
-    """0x800A is a digital input's off word, 0x8000 no reading."""
-    unit.load_raw({"input": {35101: 0x800A, 35102: 0x8000}})
+    """H1.2/H1.3 carry digital words: 0x800A off, 0x800B on, 0x8000 no reading.
+
+    The value changes before the run read, so a stale one does not pass."""
+    unit.load_raw({"input": {35103: 0x800A, 35104: 0x8000}})
     await pump.async_update()
-    whole = [(_row(pump, a).state, _row(pump, a).is_invalid) for a in (35101, 35102)]
+    whole = [_shown(pump, address) for address in (35103, 35104)]
     refuse_registers(unit, "input", MISSING_OUTPUTS)
 
     await pump.async_update()
-    single = [(_row(pump, a).state, _row(pump, a).is_invalid) for a in (35101, 35102)]
+    single = [_shown(pump, address) for address in (35103, 35104)]
+    unit.load_raw({"input": {35103: 0x800B}})
     await pump.async_update()
-    run = [(_row(pump, a).state, _row(pump, a).is_invalid) for a in (35101, 35102)]
 
+    assert whole[0] == (0, False, False)
+    assert whole[1][0] is None
     assert single == whole
-    assert run == whole
+    assert _row(pump, 35103).state == 1
+    assert _shown(pump, 35104) == whole[1]
+    assert pump.states[OUTPUTS].runs  # the last read went by learned runs
 
 
 async def test_a_link_drop_during_single_reads_commits_nothing(pump, wsb8):

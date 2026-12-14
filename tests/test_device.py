@@ -49,7 +49,7 @@ from custom_components.weishaupt_modbus.weishaupt_modbus_api.write_budget import
 
 from .ha_common import MockConfigEntry
 from .locking import WatchedLock, until
-from .pump_refusals import refuse_band, refuse_registers, serve_band
+from .pump_refusals import refuse_band, serve_band, serve_registers
 
 OUTSIDE_TEMPERATURE = 30001
 CONSTANT_LOWERING = 41111  # TEMPERATURE setpoint whose 0x8000 means off
@@ -964,10 +964,11 @@ async def test_a_write_during_a_poll_survives_its_band_being_refused(pump, unit)
     row = _row(pump, CONSTANT_LOWERING)
     unit.load_raw({"holding": {CONSTANT_LOWERING: 200}})
     await pump.async_update()
-    first, last = band_of(CONSTANT_LOWERING)
-    others = set(range(first, last + 1)) - {CONSTANT_LOWERING}
-    refuse_registers(unit, "holding", others)
+    refuse_band(unit, CONSTANT_LOWERING)
     polling, release = await _hold_a_poll_after_the_setpoint(pump)
+    # The poll has its reading of the band, without the setpoint; the
+    # controller takes the write all the same.
+    serve_registers(unit, "holding", [CONSTANT_LOWERING])
 
     writing = asyncio.create_task(pump.write(row, 215))
     await asyncio.sleep(0)
@@ -975,7 +976,9 @@ async def test_a_write_during_a_poll_survives_its_band_being_refused(pump, unit)
     await polling
 
     assert await writing is True
+    assert pump.states[band_of(CONSTANT_LOWERING)].state is BandState.ABSENT
     assert row.state == 215, "the refused band's poll wiped the write it did not read"
+    assert row.is_invalid is False
 
 
 async def test_a_write_shields_only_the_poll_it_landed_in(pump, unit):
