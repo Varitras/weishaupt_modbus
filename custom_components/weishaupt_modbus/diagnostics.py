@@ -55,6 +55,7 @@ async def async_get_config_entry_diagnostics(
         "registers": [
             {
                 "address": item.address,
+                "read_from": device.register_read_for(item),
                 "key": item.translation_key,
                 "state": item.state,
                 "invalid": item.is_invalid,

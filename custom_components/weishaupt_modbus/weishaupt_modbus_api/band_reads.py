@@ -53,14 +53,23 @@ class BandState(Enum):
 class BandReading:
     """One poll's reading of a band: its state and the value of each served row.
 
-    A row address missing from `values` was not served. `refusal` names the
-    error a whole-band read was refused with, for the log.
+    A row address missing from `values` was not served. `registers` names the
+    register a served row was read from where that is not its own address
+    (the shorter pump block). `refusal` names the error a whole-band read was
+    refused with, for the log.
     """
 
     state: BandState
     runs: tuple[Band, ...] = ()
     values: Mapping[int, Any] = field(default_factory=dict)
     refusal: str = ""
+    registers: Mapping[int, int] = field(default_factory=dict)
+
+    def register_of(self, address: int) -> int | None:
+        """The register the row at `address` was read from; None if not served."""
+        if address not in self.values:
+            return None
+        return self.registers.get(address, address)
 
     @classmethod
     def initial(cls) -> BandReading:
@@ -210,13 +219,18 @@ class BandReader:
         return tuple(address for address in self._addresses if first <= address <= last)
 
 
+def _register_in_shorter_pump_band(address: int) -> int:
+    """Where the shorter pump block keeps a row: one lower after the gap."""
+    if address < ROW_THE_SHORTER_BAND_LACKS:
+        return address
+    return address - 1
+
+
 def _field_in_shorter_pump_band(row: ModbusItem) -> Any:
-    """The row's field as the shorter pump block serves it: one lower after the gap."""
-    if row.address < ROW_THE_SHORTER_BAND_LACKS:
-        return field_for(row)
-    one_lower = copy.copy(row)
-    one_lower.address -= 1
-    return field_for(one_lower)
+    """The row's field as the shorter pump block serves it."""
+    moved = copy.copy(row)
+    moved.address = _register_in_shorter_pump_band(row.address)
+    return field_for(moved)
 
 
 class PumpBandReader:
@@ -277,7 +291,11 @@ class PumpBandReader:
         except ModbusExceptionError:
             return absent
         values = values_of(self._shorter, self._shorter_addresses)
-        return BandReading(BandState.SHORT, values=values)
+        registers = {
+            address: _register_in_shorter_pump_band(address)
+            for address in self._shorter_addresses
+        }
+        return BandReading(BandState.SHORT, values=values, registers=registers)
 
     async def _lacks_its_end(
         self, host_lock: asyncio.Lock, timeout_seconds: float

@@ -373,6 +373,10 @@ class WeishauptHeatPump:
         """Whether the pump answered this row's own register on the last poll."""
         return item.address in self.states[band_of(item.address)].values
 
+    def register_read_for(self, item: ModbusItem) -> int | None:
+        """The register the row was read from at the last poll; None if not served."""
+        return self.states[band_of(item.address)].register_of(item.address)
+
     def value_of(self, address: int) -> Any:
         """The last value read for a register, None when absent or unread."""
         return next((row.state for row in self.items if row.address == address), None)

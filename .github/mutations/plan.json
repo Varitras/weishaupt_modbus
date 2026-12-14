@@ -6855,8 +6855,8 @@
   {
     "label": "band reads: the shorter pump block must be read one register lower",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
-    "old": "    one_lower.address -= 1\n",
-    "new": "    one_lower.address -= 0\n",
+    "old": "    return address - 1\n",
+    "new": "    return address\n",
     "tests": "short_pump_block_is_read_one_lower"
   },
   {
@@ -6872,5 +6872,26 @@
     "old": "    ModbusItem(address=43104, name=\"Sollwert Pumpe Leistung Heizen\", format=FORMATS.PERCENTAGE, type=TYPES.NUMBER_RO,",
     "new": "    ModbusItem(address=43104, name=\"Sollwert Pumpe Leistung Heizen\", format=FORMATS.PERCENTAGE, type=TYPES.NUMBER,",
     "tests": "no_writable_row_lies_in_the_pump_band"
+  },
+  {
+    "label": "device: a write must outlive a poll that did not read its register",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
+    "old": "            if self._superseded(row):\n                continue\n            if row.address in reading.values:\n                _apply(row, reading.values[row.address])\n            else:\n                _mark_absent(row)\n",
+    "new": "            if row.address in reading.values:\n                if self._superseded(row):\n                    continue\n                _apply(row, reading.values[row.address])\n            else:\n                _mark_absent(row)\n",
+    "tests": "survives_its_band_being_refused"
+  },
+  {
+    "label": "entity: a setpoint must not be written while its bounding neighbour is unknown",
+    "path": "custom_components/weishaupt_modbus/entities.py",
+    "old": "        self._refuse_without_its_bounds(wanted)\n",
+    "new": "",
+    "tests": "bounding_neighbour_is_unknown"
+  },
+  {
+    "label": "diagnostics: a shifted row must name the register it was read from",
+    "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
+    "old": "        return self.registers.get(address, address)\n",
+    "new": "        return address\n",
+    "tests": "shifted_row_was_read_from"
   }
 ]

@@ -762,6 +762,24 @@ async def test_diagnostics_name_each_band_s_state(hass, hass_client, pump):
     assert diagnostics["bands"]["33126-33126"] == "ABSENT"
 
 
+async def test_diagnostics_name_the_register_a_shifted_row_was_read_from(
+    hass, hass_client, pump
+):
+    """On a shorter pump block the heating pump power is read at 43103; the
+    download named 43104, which a scan of that pump shows as something else."""
+    pump.refuse_registers("holding", [43110])
+    entry = await _setup(hass, _entry(hass))
+
+    diagnostics = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    read_from = {row["address"]: row["read_from"] for row in diagnostics["registers"]}
+    assert read_from[43102] == 43102
+    assert read_from[43103] is None
+    assert read_from[43104] == 43103
+    assert read_from[43110] == 43109
+    assert read_from[OUTSIDE_TEMPERATURE] == OUTSIDE_TEMPERATURE
+
+
 async def test_settings_the_pump_only_reports_are_diagnostic(hass):
     """Read-only configuration registers and the undocumented ones crowded the
     device page between the temperatures and the setpoints people use."""
