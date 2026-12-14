@@ -1220,8 +1220,8 @@
   {
     "label": "device: a poll reads while the web interface holds the controller",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
-    "old": "        async with host_lock, asyncio.timeout(timeout_seconds):\n            await component.async_update()\n",
-    "new": "        async with asyncio.Lock(), asyncio.timeout(timeout_seconds):\n            await component.async_update()\n",
+    "old": "    async with host_lock, asyncio.timeout(timeout_seconds):\n        await component.async_update()\n",
+    "new": "    async with asyncio.Lock(), asyncio.timeout(timeout_seconds):\n        await component.async_update()\n",
     "tests": "poll_waits_while_the_web_interface_holds"
   },
   {
@@ -2123,15 +2123,15 @@
   {
     "label": "device: the band time limit counts the wait for the web interface",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
-    "old": "        async with host_lock, asyncio.timeout(timeout_seconds):\n",
-    "new": "        async with asyncio.timeout(timeout_seconds), host_lock:\n",
+    "old": "    async with host_lock, asyncio.timeout(timeout_seconds):\n",
+    "new": "    async with asyncio.timeout(timeout_seconds), host_lock:\n",
     "tests": "does_not_time_the_poll_out"
   },
   {
     "label": "device: a band read that hangs is never cut off",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
-    "old": "        async with host_lock, asyncio.timeout(timeout_seconds):\n",
-    "new": "        async with host_lock:\n",
+    "old": "    async with host_lock, asyncio.timeout(timeout_seconds):\n",
+    "new": "    async with host_lock:\n",
     "tests": "never_answers_is_cut_off"
   },
   {
@@ -2333,8 +2333,8 @@
   {
     "label": "controller access: a band is read under a lock of its own",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
-    "old": "        async with host_lock, asyncio.timeout(timeout_seconds):\n            await component.async_update()\n",
-    "new": "        async with asyncio.Lock(), asyncio.timeout(timeout_seconds):\n            await component.async_update()\n",
+    "old": "    async with host_lock, asyncio.timeout(timeout_seconds):\n        await component.async_update()\n",
+    "new": "    async with asyncio.Lock(), asyncio.timeout(timeout_seconds):\n        await component.async_update()\n",
     "tests": "every_request_to_the_controller_holds_the_host_lock"
   },
   {
@@ -2788,8 +2788,8 @@
   {
     "label": "controller access: the pump polls after letting go of the lock",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/band_reads.py",
-    "old": "        async with host_lock, asyncio.timeout(timeout_seconds):\n            await component.async_update()\n",
-    "new": "        async with host_lock:\n            updating = component.async_update()\n        async with asyncio.timeout(timeout_seconds):\n            await updating\n",
+    "old": "    async with host_lock, asyncio.timeout(timeout_seconds):\n        await component.async_update()\n",
+    "new": "    async with host_lock:\n        updating = component.async_update()\n    async with asyncio.timeout(timeout_seconds):\n        await updating\n",
     "tests": "a_poll_waits_while_the_web_interface_holds_the_controller"
   },
   {

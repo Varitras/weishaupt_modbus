@@ -24,7 +24,15 @@ from modbus_connection import (
 )
 from modbus_connection.model import Component
 
-from .band_reads import Band, BandReader, BandReading, BandState, field_name
+from .band_reads import (
+    PUMP_BAND,
+    Band,
+    BandReader,
+    BandReading,
+    BandState,
+    PumpBandReader,
+    field_name,
+)
 from .const import EEPROM_WRITE_RATING, SETPOINT_OFF_SIGNED
 from .exceptions import SystemBandRefused, WriteError
 from .fields import NO_SENSOR, OFF, field_for
@@ -148,7 +156,7 @@ class WeishauptHeatPump:
         self._written_while_polling: set[int] = set()
         self.states: dict[Band, BandReading] = {}
         self._components: dict[Band, Component] = {}
-        self._readers: dict[Band, BandReader] = {}
+        self._readers: dict[Band, BandReader | PumpBandReader] = {}
         self._rows: dict[Band, list[ModbusItem]] = defaultdict(list)
         for item in self.items:
             self._rows[band_of(item.address)].append(item)
@@ -163,13 +171,20 @@ class WeishauptHeatPump:
                 },
             )
             self._components[band] = component_class(unit)
-            self._readers[band] = BandReader(
-                unit,
-                self._components[band],
-                rows,
-                may_fall_back=band != SYSTEM_BAND,
-            )
+            self._readers[band] = self._reader(band, rows)
             self.states[band] = BandReading.initial()
+
+    def _reader(
+        self, band: Band, rows: list[ModbusItem]
+    ) -> BandReader | PumpBandReader:
+        if band == PUMP_BAND:
+            return PumpBandReader(self._unit, self._components[band], rows)
+        return BandReader(
+            self._unit,
+            self._components[band],
+            rows,
+            may_fall_back=band != SYSTEM_BAND,
+        )
 
     async def async_update(self) -> None:
         """Read every band; what the pump refuses is absent, not an error.
@@ -226,6 +241,8 @@ class WeishauptHeatPump:
             )
         if reading.state is BandState.ABSENT:
             _LOGGER.info("Registers %d-%d not served: %s", *band, reading.refusal)
+        if reading.state is BandState.SHORT:
+            _LOGGER.info("Registers %d-%d served as the shorter pump block", *band)
         if reading.state is BandState.WHOLE:
             _LOGGER.info("Registers %d-%d served again", *band)
 

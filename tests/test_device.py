@@ -1048,3 +1048,16 @@ async def test_a_setpoint_is_a_reading_only_from_five_degrees_up(
     row = _row(pump, FLOW_SETPOINT)
     assert row.state == state
     assert row.is_off is False
+
+
+def test_no_writable_row_lies_in_the_pump_band():
+    """Guard: a pump with the shorter block keeps its settings one register
+    lower, and a write goes to the WBB's address - its neighbour there."""
+    first, last = band_of(43101)
+    writable = [
+        item.address
+        for item in _all_items()
+        if first <= item.address <= last
+        and item.type not in (hpconst.TYPES.NUMBER_RO, hpconst.TYPES.SENSOR)
+    ]
+    assert writable == []

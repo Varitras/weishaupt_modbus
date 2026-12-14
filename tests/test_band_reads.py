@@ -9,7 +9,11 @@ import asyncio
 import copy
 import logging
 
-from modbus_connection import ModbusConnectionError
+from modbus_connection import (
+    ModbusConnectionError,
+    ModbusExceptionError,
+    ModbusTimeoutError,
+)
 from modbus_connection.mock import MockModbusConnection
 import pytest
 
@@ -267,3 +271,123 @@ async def test_a_partly_served_system_band_is_still_a_failed_poll(pump, unit):
         await pump.async_update()
 
     assert _row(pump, 30001).state == 123
+
+
+# The pump block of a WSB 8 and a WGB 8 ends at 43109: they lack the start
+# mode (a WBB's 43103) and keep everything after it one register lower.
+PUMP_BAND = band_of(43104)
+PUMP_START_MODE = 43103
+PUMP_BLOCK_END = 43110
+SHORTER_PUMP_BLOCK = {
+    43101: 2,
+    43102: 0,
+    43103: 40,
+    43104: 60,
+    43105: 50,
+    43106: 100,
+    43107: 253,
+    43108: 254,
+    43109: 255,
+}  # made-up words
+
+
+@pytest.fixture
+def short_pump(unit):
+    unit.load_raw({"holding": SHORTER_PUMP_BLOCK})
+    refuse_registers(unit, "holding", [PUMP_BLOCK_END])
+    return unit
+
+
+async def test_a_short_pump_block_is_read_one_lower(pump, short_pump, caplog):
+    caplog.set_level(logging.INFO, logger=device.__name__)
+
+    await pump.async_update()
+    await pump.async_update()
+
+    assert {address: _row(pump, address).state for address in range(43104, 43111)} == {
+        43104: 40,
+        43105: 60,
+        43106: 50,
+        43107: 100,
+        43108: 253,
+        43109: 254,
+        43110: 255,
+    }
+    assert _row(pump, 43101).state == 2
+    assert _row(pump, 43102).state == 0
+    assert _row(pump, PUMP_START_MODE).state is None
+    assert _row(pump, PUMP_START_MODE).is_invalid is True
+    assert pump.states[PUMP_BAND].state is BandState.SHORT
+    assert caplog.text.count("served as the shorter pump block") == 1
+    assert "not served" not in caplog.text
+
+
+async def test_a_long_pump_refusing_its_block_once_is_not_read_shifted(pump, unit):
+    """43110 answers: a WBB refusing its block for a poll stays where it is."""
+    unit.load_raw({"holding": {43104: 77, PUMP_START_MODE: 3}})
+    refuse_registers(unit, "holding", [43105])
+
+    await pump.async_update()
+
+    assert (43101, 9) not in _events(unit, PUMP_BAND)
+    assert pump.states[PUMP_BAND].state is BandState.ABSENT
+    assert _row(pump, 43104).state is None
+    serve_registers(unit, "holding", [43105])
+
+    await pump.async_update()
+
+    assert pump.states[PUMP_BAND].state is BandState.WHOLE
+    assert _row(pump, 43104).state == 77
+    assert _row(pump, PUMP_START_MODE).state == 3
+
+
+async def test_a_43110_refused_with_another_code_means_absent(pump, unit):
+    refuse_registers(unit, "holding", [43105])
+    unit.fail_read(
+        PUMP_BLOCK_END, ModbusExceptionError.from_code(4), register_type="holding"
+    )
+
+    await pump.async_update()
+
+    assert (43101, 9) not in _events(unit, PUMP_BAND)
+    assert pump.states[PUMP_BAND].state is BandState.ABSENT
+
+
+async def test_the_pump_band_is_never_read_register_by_register(pump, short_pump):
+    for _ in range(3):
+        since = len(short_pump.read_events)
+        await pump.async_update()
+        singles = [
+            a for a, count in _events(short_pump, PUMP_BAND, since) if count == 1
+        ]
+        assert singles == [PUMP_BLOCK_END]
+
+
+async def test_a_short_pump_whose_shorter_block_is_refused_is_absent(pump, short_pump):
+    refuse_registers(short_pump, "holding", [43105])
+
+    await pump.async_update()
+    assert pump.states[PUMP_BAND].state is BandState.ABSENT
+    since = len(short_pump.read_events)
+    await pump.async_update()
+
+    assert _events(short_pump, PUMP_BAND, since)[0] == (43101, 10)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [ModbusTimeoutError("no answer"), ModbusConnectionError("link down")],
+    ids=["timeout", "connection"],
+)
+async def test_a_dead_link_under_the_shorter_pump_read_is_raised(pump, unit, failure):
+    """Taken for a refusal, a link failure would read as a healthy poll."""
+    unit.load_raw({"holding": {43104: 77}})
+    await pump.async_update()
+    refuse_registers(unit, "holding", [43105])
+    unit.fail_read(PUMP_BLOCK_END, failure, register_type="holding")
+
+    with pytest.raises(type(failure)):
+        await pump.async_update()
+
+    assert pump.states[PUMP_BAND].state is BandState.WHOLE
+    assert _row(pump, 43104).state == 77

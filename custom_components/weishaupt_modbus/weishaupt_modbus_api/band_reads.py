@@ -6,17 +6,23 @@ such a refusal the band's registers are asked one at a time once, and the
 stretches that answered are read as blocks from then on, until one of them
 is refused or the band answers whole again. Nothing is stored: a load
 learns it again in one poll.
+
+The pump block is the exception: a WSB 8 and a WGB 8 serve it one register
+shorter, and read register by register its rows would show their
+neighbours' values. It is read whole or in that shorter form, never singly.
 """
 
 import asyncio
 from collections.abc import Iterable, Mapping, Sequence
+import copy
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from modbus_connection import ModbusExceptionError, ModbusUnit
+from modbus_connection import IllegalDataAddressError, ModbusExceptionError, ModbusUnit
 from modbus_connection.model import Component
 
+from .fields import field_for
 from .hpconst import ModbusItem
 
 Band = tuple[int, int]
@@ -24,6 +30,13 @@ Band = tuple[int, int]
 # code belongs; for three registers that is 6, "busy", which the library
 # retries for a minute before it gives up. No stretch is read three wide.
 BUSY_WIDTH = 3
+# A WSB 8 and a WGB 8 refuse 43110 and keep their pump settings one register
+# lower than a WBB: a WSB 8's display matched its powers there (2026-11), and
+# a WGB 8 holds the WBB's three flow setpoints at 43107-43109. Neither has
+# the start mode, so that row shows nothing rather than a neighbour's value.
+PUMP_BAND: Band = (43101, 43110)
+SHORTER_PUMP_BAND: Band = (43101, 43109)
+ROW_THE_SHORTER_BAND_LACKS = 43103
 
 
 class BandState(Enum):
@@ -32,6 +45,8 @@ class BandState(Enum):
     WHOLE = "whole"
     PARTIAL = "partial"
     ABSENT = "absent"
+    # Only the pump band: served as the shorter block.
+    SHORT = "short"
 
 
 @dataclass(frozen=True)
@@ -67,6 +82,19 @@ def runs_of(addresses: Iterable[int]) -> tuple[Band, ...]:
         else:
             runs.append((address, address))
     return tuple(piece for run in runs for piece in _readable(run))
+
+
+async def read_block(
+    component: Component, host_lock: asyncio.Lock, timeout_seconds: float
+) -> None:
+    """One request, under the controller's lock and the band time limit."""
+    async with host_lock, asyncio.timeout(timeout_seconds):
+        await component.async_update()
+
+
+def values_of(component: Component, addresses: Iterable[int]) -> dict[int, Any]:
+    """The decoded value of each register the component read."""
+    return {address: getattr(component, field_name(address)) for address in addresses}
 
 
 def _readable(run: Band) -> tuple[Band, ...]:
@@ -106,13 +134,13 @@ class BandReader:
     ) -> BandReading:
         """The band as served at this poll. Link and protocol errors propagate."""
         try:
-            await self._read_block(self.component, host_lock, timeout_seconds)
+            await read_block(self.component, host_lock, timeout_seconds)
         except ModbusExceptionError as refusal:
             return await self._fall_back(
                 host_lock, timeout_seconds, previous, type(refusal).__name__
             )
         return BandReading(
-            BandState.WHOLE, values=self._values(self.component, self._addresses)
+            BandState.WHOLE, values=values_of(self.component, self._addresses)
         )
 
     async def _fall_back(
@@ -148,10 +176,10 @@ class BandReader:
         for run in runs:
             stretch = self._stretch(run)
             try:
-                await self._read_block(stretch, host_lock, timeout_seconds)
+                await read_block(stretch, host_lock, timeout_seconds)
             except ModbusExceptionError:
                 return None
-            values.update(self._values(stretch, self._in(run)))
+            values.update(values_of(stretch, self._in(run)))
         return values
 
     async def _read_singly(
@@ -161,18 +189,11 @@ class BandReader:
         for address in self._addresses:
             single = self._stretch((address, address))
             try:
-                await self._read_block(single, host_lock, timeout_seconds)
+                await read_block(single, host_lock, timeout_seconds)
             except ModbusExceptionError:
                 continue
-            values.update(self._values(single, (address,)))
+            values.update(values_of(single, (address,)))
         return values
-
-    @staticmethod
-    async def _read_block(
-        component: Component, host_lock: asyncio.Lock, timeout_seconds: float
-    ) -> None:
-        async with host_lock, asyncio.timeout(timeout_seconds):
-            await component.async_update()
 
     def _stretch(self, run: Band) -> Component:
         """A copy of the band's block that reads only the rows of `run`."""
@@ -186,8 +207,76 @@ class BandReader:
         first, last = run
         return tuple(a for a in self._addresses if first <= a <= last)
 
-    @staticmethod
-    def _values(component: Component, addresses: Iterable[int]) -> dict[int, Any]:
-        return {
-            address: getattr(component, field_name(address)) for address in addresses
-        }
+
+def _field_in_shorter_pump_band(row: ModbusItem) -> Any:
+    """The row's field as the shorter pump block serves it: one lower after the gap."""
+    if row.address < ROW_THE_SHORTER_BAND_LACKS:
+        return field_for(row)
+    one_lower = copy.copy(row)
+    one_lower.address -= 1
+    return field_for(one_lower)
+
+
+class PumpBandReader:
+    """Reads the pump band whole, or as the shorter block a WSB or WGB serves.
+
+    The shorter form counts only when 43110 alone is refused with code 2, as
+    a pump without it answers: a WBB refusing its block once for another
+    reason must not show its settings one row off.
+    """
+
+    def __init__(
+        self, unit: ModbusUnit, component: Component, rows: Sequence[ModbusItem]
+    ) -> None:
+        """Read `component` as the band's block."""
+        self.component = component
+        self._addresses = tuple(sorted({row.address for row in rows}))
+        served = [row for row in rows if row.address != ROW_THE_SHORTER_BAND_LACKS]
+        shorter_class = type(
+            f"Band{SHORTER_PUMP_BAND[0]}Shorter",
+            (Component,),
+            {
+                "register_space": "holding",
+                **{
+                    field_name(row.address): _field_in_shorter_pump_band(row)
+                    for row in served
+                },
+            },
+        )
+        self._shorter = shorter_class(unit)
+        self._shorter_addresses = tuple(sorted({row.address for row in served}))
+        self._end = type(component)(unit)
+        self._end.restrict_fields([field_name(PUMP_BAND[1])])
+
+    async def read(
+        self,
+        host_lock: asyncio.Lock,
+        timeout_seconds: float,
+        previous: BandReading,
+    ) -> BandReading:
+        """The band as served at this poll. Link and protocol errors propagate."""
+        try:
+            await read_block(self.component, host_lock, timeout_seconds)
+        except ModbusExceptionError as refusal:
+            absent = BandReading(BandState.ABSENT, refusal=type(refusal).__name__)
+            if not await self._lacks_its_end(host_lock, timeout_seconds):
+                return absent
+            try:
+                await read_block(self._shorter, host_lock, timeout_seconds)
+            except ModbusExceptionError:
+                return absent
+            values = values_of(self._shorter, self._shorter_addresses)
+            return BandReading(BandState.SHORT, values=values)
+        values = values_of(self.component, self._addresses)
+        return BandReading(BandState.WHOLE, values=values)
+
+    async def _lacks_its_end(
+        self, host_lock: asyncio.Lock, timeout_seconds: float
+    ) -> bool:
+        try:
+            await read_block(self._end, host_lock, timeout_seconds)
+        except IllegalDataAddressError:
+            return True
+        except ModbusExceptionError:
+            return False
+        return False
