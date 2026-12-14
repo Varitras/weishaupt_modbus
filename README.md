@@ -91,7 +91,11 @@ controller can switch off). Every entity, with its register, unit and range, is
 listed under [Entities](https://github.com/Varitras/weishaupt_modbus/wiki/Entities).
 On some pumps (seen on a WWP LS) the 2nd heat source keeps its limit and
 bivalence temperatures at other registers and has no EP1/EP2 configuration;
-the integration detects this each time it loads.
+the integration detects this each time it loads. A pump that lacks single
+registers of a group (a WSB 8 has no inputs H1.4 and H1.5) still shows the
+rest of that group. A WSB 8 and a WGB 8 keep most of their pump settings one
+register lower than a WBB and are read there; their pump operation mode shows
+no value.
 
 The integration registers no actions of its own. Values are written with Home
 Assistant's standard actions: `number.set_value`, `select.select_option`,

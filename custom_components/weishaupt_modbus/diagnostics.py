@@ -49,11 +49,13 @@ async def async_get_config_entry_diagnostics(
             "failed_polls": coordinator.failed_polls,
         },
         "bands": {
-            f"{low}-{high}": served for (low, high), served in device.present.items()
+            f"{low}-{high}": reading.state.name
+            for (low, high), reading in device.states.items()
         },
         "registers": [
             {
                 "address": item.address,
+                "read_from": device.register_read_for(item),
                 "key": item.translation_key,
                 "state": item.state,
                 "invalid": item.is_invalid,

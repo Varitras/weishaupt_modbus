@@ -4,7 +4,8 @@ The controller serves its registers in bands (see BANDS). A block read that
 crosses a band end is answered with a broken exception frame, so every band
 is its own component and one block read; a band the pump does not have
 (a second heat source on a model without one) answers an exception and is
-simply marked absent. The unit itself - the socket, the lock, reconnects -
+marked absent, and a band it serves only in part is read in the stretches
+it serves (see band_reads). The unit itself - the socket, the lock, reconnects -
 belongs to Home Assistant's modbus integration.
 """
 
@@ -23,6 +24,15 @@ from modbus_connection import (
 )
 from modbus_connection.model import Component
 
+from .band_reads import (
+    PUMP_BAND,
+    Band,
+    BandReader,
+    BandReading,
+    BandState,
+    PumpBandReader,
+    field_name,
+)
 from .const import EEPROM_WRITE_RATING, SETPOINT_OFF_SIGNED
 from .exceptions import SystemBandRefused, WriteError
 from .fields import NO_SENSOR, OFF, field_for
@@ -30,8 +40,6 @@ from .hpconst import TYPES, ModbusItem
 from .write_budget import WriteBudget
 
 _LOGGER = logging.getLogger(__name__)
-
-Band = tuple[int, int]
 
 CIRCUITS = 5
 CIRCUIT_STRIDE = 100
@@ -105,6 +113,17 @@ async def read_word(unit: ModbusUnit, host_lock: asyncio.Lock, address: int) -> 
     return words[0]
 
 
+def _after_the_system_band(band: Band) -> bool:
+    """Sort key: the system band first, the others in table order."""
+    return band != SYSTEM_BAND
+
+
+def _mark_absent(row: ModbusItem) -> None:
+    row.state = None
+    row.is_invalid = True
+    row.is_off = False
+
+
 def _apply(row: ModbusItem, value: Any) -> None:
     """What one decoded word means for the row: absent, off, or a value."""
     row.is_invalid = value is NO_SENSOR
@@ -114,12 +133,11 @@ def _apply(row: ModbusItem, value: Any) -> None:
         row.last_setting = row.state
 
 
-def _field_name(item: ModbusItem) -> str:
-    return f"register_{item.address}"
-
-
 class WeishauptHeatPump:
-    """Reads the table's registers in one block per band; writes one at a time."""
+    """Reads the table's registers band by band; writes one at a time.
+
+    A band the pump serves only in part is read in the parts it serves.
+    """
 
     def __init__(
         self,
@@ -144,8 +162,9 @@ class WeishauptHeatPump:
         # the end. A write landing in between is newer than the read it would
         # be overwritten by, so the poll skips those registers.
         self._written_while_polling: set[int] = set()
-        self.present: dict[Band, bool] = {}
+        self.states: dict[Band, BandReading] = {}
         self._components: dict[Band, Component] = {}
+        self._readers: dict[Band, BandReader | PumpBandReader] = {}
         self._rows: dict[Band, list[ModbusItem]] = defaultdict(list)
         for item in self.items:
             self._rows[band_of(item.address)].append(item)
@@ -156,14 +175,27 @@ class WeishauptHeatPump:
                 (Component,),
                 {
                     "register_space": space,
-                    **{_field_name(row): field_for(row) for row in rows},
+                    **{field_name(row.address): field_for(row) for row in rows},
                 },
             )
             self._components[band] = component_class(unit)
-            self.present[band] = True
+            self._readers[band] = self._reader(band, rows)
+            self.states[band] = BandReading.initial()
+
+    def _reader(
+        self, band: Band, rows: list[ModbusItem]
+    ) -> BandReader | PumpBandReader:
+        if band == PUMP_BAND:
+            return PumpBandReader(self._unit, self._components[band], rows)
+        return BandReader(
+            self._unit,
+            self._components[band],
+            rows,
+            may_fall_back=band != SYSTEM_BAND,
+        )
 
     async def async_update(self) -> None:
-        """Read every band; a band the pump refuses is absent, not an error.
+        """Read every band; what the pump refuses is absent, not an error.
 
         A link problem (ModbusConnectionError, ModbusTimeoutError) propagates:
         that is the coordinator's failed refresh, not an absent module. So
@@ -173,41 +205,56 @@ class WeishauptHeatPump:
         # Read everything first, apply afterwards: the rows are what the
         # entities show, and a poll that fails halfway used to leave them
         # half new, half old - published as if the poll had succeeded.
-        served: dict[Band, Component | None] = {}
+        served: dict[Band, BandReading] = {}
         self._written_while_polling.clear()
-        for band, component in self._components.items():
-            try:
-                async with self._host_lock, asyncio.timeout(BAND_TIMEOUT_SECONDS):
-                    await component.async_update()
-            except ModbusExceptionError as err:
-                # Any code: the controller answers a refused block with a
-                # malformed exception frame whose code is not meaningful.
-                if self.present[band]:
-                    kind = type(err).__name__
-                    _LOGGER.info("Registers %d-%d not served: %s", *band, kind)
-                served[band] = None
-                continue
-            served[band] = component
-        if SYSTEM_BAND in served and served[SYSTEM_BAND] is None:
-            raise SystemBandRefused(
-                f"registers {SYSTEM_BAND[0]}-{SYSTEM_BAND[1]} refused; "
-                "is this a Weishaupt controller?"
+        for band in sorted(self._readers, key=_after_the_system_band):
+            reading = await self._readers[band].read(
+                self._host_lock, BAND_TIMEOUT_SECONDS, self.states[band]
             )
-        for band, answered in served.items():
-            self._publish(band, answered)
+            # Before any other band: a wrong device refuses them all, and each
+            # asked register by register cost some 200 requests a poll.
+            if band == SYSTEM_BAND and reading.state is not BandState.WHOLE:
+                raise SystemBandRefused(
+                    f"registers {SYSTEM_BAND[0]}-{SYSTEM_BAND[1]} refused; "
+                    "is this a Weishaupt controller?"
+                )
+            served[band] = reading
+        for band, reading in served.items():
+            self._publish(band, reading)
 
-    def _publish(self, band: Band, answered: Component | None) -> None:
-        """Hand one band's reading to its rows, or mark the band absent."""
-        if answered is None:
-            self._mark_absent(band)
-            return
-        if not self.present[band]:
-            _LOGGER.info("Registers %d-%d served again", *band)
-        self.present[band] = True
+    def _publish(self, band: Band, reading: BandReading) -> None:
+        """Hand one band's reading to its rows; a row it did not serve is absent."""
+        self._log_change(band, self.states[band], reading)
+        self.states[band] = reading
         for row in self._rows[band]:
             if self._superseded(row):
                 continue
-            _apply(row, getattr(answered, _field_name(row)))
+            if row.address in reading.values:
+                _apply(row, reading.values[row.address])
+            else:
+                _mark_absent(row)
+
+    def _log_change(
+        self, band: Band, previous: BandReading, reading: BandReading
+    ) -> None:
+        """One line when the band's state changes, none on a poll like the last."""
+        unchanged = reading.state is previous.state and reading.runs == previous.runs
+        if unchanged:
+            return
+        if reading.state is BandState.PARTIAL:
+            registers = len({row.address for row in self._rows[band]})
+            _LOGGER.info(
+                "Registers %d-%d partly served: %d of %d",
+                *band,
+                len(reading.values),
+                registers,
+            )
+        if reading.state is BandState.ABSENT:
+            _LOGGER.info("Registers %d-%d not served: %s", *band, reading.refusal)
+        if reading.state is BandState.SHORT:
+            _LOGGER.info("Registers %d-%d served as the shorter pump block", *band)
+        if reading.state is BandState.WHOLE:
+            _LOGGER.info("Registers %d-%d served again", *band)
 
     def _superseded(self, row: ModbusItem) -> bool:
         """Whether a write landed on this register while the poll was reading.
@@ -216,15 +263,6 @@ class WeishauptHeatPump:
         register is older than the write and must not replace it.
         """
         return row.address in self._written_while_polling
-
-    def _mark_absent(self, band: Band) -> None:
-        self.present[band] = False
-        for row in self._rows[band]:
-            if self._superseded(row):
-                continue
-            row.state = None
-            row.is_invalid = True
-            row.is_off = False
 
     async def write(
         self,
@@ -281,7 +319,7 @@ class WeishauptHeatPump:
         # A caller cancelled while waiting for the lock sent nothing.
         async with self._host_lock:
             try:
-                await component.write(_field_name(item), word)
+                await component.write(field_name(item.address), word)
             except ModbusExceptionError, ClientClosedError:
                 raise
             except ModbusError, asyncio.CancelledError:
@@ -332,8 +370,12 @@ class WeishauptHeatPump:
         return await read_word(self._unit, self._host_lock, address)
 
     def serves(self, item: ModbusItem) -> bool:
-        """Whether the pump answered this row's band on the last poll."""
-        return self.present[band_of(item.address)]
+        """Whether the pump answered this row's own register on the last poll."""
+        return item.address in self.states[band_of(item.address)].values
+
+    def register_read_for(self, item: ModbusItem) -> int | None:
+        """The register the row was read from at the last poll; None if not served."""
+        return self.states[band_of(item.address)].register_of(item.address)
 
     def value_of(self, address: int) -> Any:
         """The last value read for a register, None when absent or unread."""

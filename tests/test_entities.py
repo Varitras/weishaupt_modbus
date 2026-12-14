@@ -78,6 +78,12 @@ class FakeCoordinator:
     def get_value_from_item(self, key):
         return self.values.get(key)
 
+    def item_by_key(self, key):
+        """A related row holding its value; a key without one is not polled."""
+        if key not in self.values:
+            return None
+        return SimpleNamespace(state=self.values[key], is_off=False, address=0)
+
 
 def _temperature(params=None, address=30001):
     return ModbusItem(
@@ -805,9 +811,11 @@ class RealDeviceCoordinator:
         pass
 
     def get_value_from_item(self, key):
-        return next(
-            (item.state for item in self.items if item.translation_key == key), None
-        )
+        item = self.item_by_key(key)
+        return None if item is None else item.state
+
+    def item_by_key(self, key):
+        return next((item for item in self.items if item.translation_key == key), None)
 
 
 async def test_related_setpoints_written_together_cannot_cross_their_bounds():

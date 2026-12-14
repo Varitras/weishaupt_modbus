@@ -359,7 +359,7 @@ async def test_a_tolerated_failed_poll_keeps_the_published_values(hass, pump):
     assert coordinator.last_update_success is True
     assert hass.states.get(outside).state == "12.3"
 
-    pump.unit.fail_read(30001, None, register_type="input")
+    pump.serve_band_again(30001)
     pump.load_raw({"input": {OUTSIDE_TEMPERATURE: 234}})
     pump.unit.fail_read(
         33101, ModbusConnectionError("later band timed out"), register_type="input"
@@ -572,6 +572,64 @@ async def test_dhw_setpoints_keep_their_own_floor_and_the_latest_neighbour(hass,
     assert [(event.address, event.values) for event in writes] == [(DHW_NORMAL, [400])]
 
 
+@pytest.mark.parametrize(
+    ("unknown", "written", "value"),
+    [
+        (DHW_NORMAL, "Warmwasser Absenk", 35),
+        (DHW_LOWERING, "Warmwasser Normal", 45),
+        (41106, "Raumsolltemperatur Absenk", 18),
+        (41105, "Raumsolltemperatur Normal", 21),
+    ],
+    ids=["dhw-lowering", "dhw-normal", "room-lowering", "room-normal"],
+)
+async def test_a_setpoint_whose_bounding_neighbour_is_unknown_is_not_written(
+    hass, pump, unknown, written, value
+):
+    """Read in part, a band can lose the neighbour that bounds a setpoint while
+    the setpoint stays: its range fell back to the table's and 50 degC lowering
+    passed beside a normal of 40 the controller still held."""
+    pump.load_raw(
+        {
+            "holding": {
+                DHW_NORMAL: 400,
+                DHW_LOWERING: 100,
+                41105: 220,
+                41106: 215,
+                41107: 200,
+            }
+        }
+    )
+    entry = await _setup(hass, _entry(hass))
+    coordinator = entry.runtime_data.coordinator
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "number", CONST.DOMAIN, f"weishaupt_wbb{written}"
+    )
+    pump.refuse_registers("holding", [unknown])
+    await coordinator.async_refresh()
+    writes = []
+    pump.unit.on_write(writes.append)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": entity_id, "value": value},
+            blocking=True,
+        )
+
+    assert writes == []
+    assert coordinator.device.write_budget.writes_today == 0
+    pump.serve_registers("holding", [unknown])
+    await coordinator.async_refresh()
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": entity_id, "value": value},
+        blocking=True,
+    )
+    assert len(writes) == 1
+
+
 @pytest.mark.parametrize("version", [2, 9, 10])
 async def test_a_routine_migration_and_setup_warn_of_nothing(
     hass, pump, caplog, version
@@ -666,6 +724,60 @@ async def test_firmware_without_the_electrical_power_register_gets_no_entity(
         "sensor", CONST.DOMAIN, OUTSIDE_TEMPERATURE_UNIQUE_ID
     )
     assert hass.states.get(outside).state == "12.3"
+
+
+async def test_an_only_if_served_row_inside_a_partly_served_band_gets_no_entity(
+    hass, pump, monkeypatch
+):
+    """A WSB 8 lacks 35105/35106 while the rest of their band answers: the
+    band is served, but such a row's own register is not."""
+    missing = next(
+        item for group in DEVICELISTS for item in group if item.address == 35105
+    )
+    monkeypatch.setitem(missing.params, "only_if_served", True)
+    pump.refuse_registers("input", [35105, 35106])
+    await _setup(hass, _entry(hass))
+
+    registry = er.async_get(hass)
+    assert (
+        registry.async_get_entity_id(
+            "sensor", CONST.DOMAIN, "weishaupt_wbbAusgang H1.4"
+        )
+        is None
+    )
+    assert registry.async_get_entity_id(
+        "sensor", CONST.DOMAIN, "weishaupt_wbbAusgang H1.3"
+    )
+
+
+async def test_diagnostics_name_each_band_s_state(hass, hass_client, pump):
+    pump.refuse_registers("input", [35105, 35106])
+    pump.fail_read_band(ELECTRICAL_POWER)
+    entry = await _setup(hass, _entry(hass))
+
+    diagnostics = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    assert diagnostics["bands"]["35101-35108"] == "PARTIAL"
+    assert diagnostics["bands"]["30001-30006"] == "WHOLE"
+    assert diagnostics["bands"]["33126-33126"] == "ABSENT"
+
+
+async def test_diagnostics_name_the_register_a_shifted_row_was_read_from(
+    hass, hass_client, pump
+):
+    """On a shorter pump block the heating pump power is read at 43103; the
+    download named 43104, which a scan of that pump shows as something else."""
+    pump.refuse_registers("holding", [43110])
+    entry = await _setup(hass, _entry(hass))
+
+    diagnostics = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    read_from = {row["address"]: row["read_from"] for row in diagnostics["registers"]}
+    assert read_from[43102] == 43102
+    assert read_from[43103] is None
+    assert read_from[43104] == 43103
+    assert read_from[43110] == 43109
+    assert read_from[OUTSIDE_TEMPERATURE] == OUTSIDE_TEMPERATURE
 
 
 async def test_settings_the_pump_only_reports_are_diagnostic(hass):
@@ -1043,7 +1155,7 @@ async def test_diagnostics_show_what_the_pump_answered_without_its_address(
     assert "192.0.2.10" not in str(diagnostics)
     assert diagnostics["entry"]["data"][CONF.KENNFELD_FILE] == "**REDACTED**"
     assert diagnostics["coordinator"]["last_update_success"] is True
-    assert diagnostics["bands"]["30001-30006"] is True
+    assert diagnostics["bands"]["30001-30006"] == "WHOLE"
     outside = next(
         row for row in diagnostics["registers"] if row["address"] == OUTSIDE_TEMPERATURE
     )
