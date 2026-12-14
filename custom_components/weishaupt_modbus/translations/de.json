@@ -2201,6 +2201,9 @@
         }
     },
     "exceptions": {
+        "bound_unknown": {
+            "message": "{value} wurde nicht in Register {address} geschrieben: Register {bound}, das seinen Bereich begrenzt, hat gerade keinen Wert"
+        },
         "value_out_of_range": {
             "message": "{value} liegt außerhalb des aktuellen Bereichs {low} bis {high} von Register {address}"
         },

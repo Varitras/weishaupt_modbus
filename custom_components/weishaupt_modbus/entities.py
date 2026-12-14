@@ -200,6 +200,7 @@ class MyEntity(CoordinatorEntity[WeishauptModbusCoordinator]):
         a setpoint waiting for that lock cannot pass on bounds its neighbour
         is in the middle of invalidating.
         """
+        self._refuse_without_its_bounds(wanted)
         self.set_min_max(True)
         low, high = self._attr_native_min_value, self._attr_native_max_value
         if not low <= wanted <= high:
@@ -213,6 +214,34 @@ class MyEntity(CoordinatorEntity[WeishauptModbusCoordinator]):
                     "address": str(self._api_item.address),
                 },
             )
+
+    def _refuse_without_its_bounds(self, wanted: float) -> None:
+        """Raise while a setpoint that bounds this one has no value.
+
+        A band served in part can lose the neighbour and keep this setpoint;
+        its range then fell back to the table's, and a DHW lowering of 50 degC
+        passed beside a normal of 40 the controller still held.
+        """
+        neighbour = self._unknown_bounding_setpoint()
+        if neighbour is None:
+            return
+        raise ServiceValidationError(
+            translation_domain=CONST.DOMAIN,
+            translation_key="bound_unknown",
+            translation_placeholders={
+                "value": str(wanted),
+                "address": str(self._api_item.address),
+                "bound": str(neighbour.address),
+            },
+        )
+
+    def _unknown_bounding_setpoint(self) -> ModbusItem | None:
+        for bound in ("dynamic_min", "dynamic_max"):
+            key = self._api_item.params.get(bound)
+            neighbour = self.coordinator.item_by_key(key) if key else None
+            if neighbour is not None and neighbour.state is None:
+                return neighbour
+        return None
 
     def _on_step(self, wanted: float) -> int:
         """The nearest word on the row's step, the grid the controller's menu offers.

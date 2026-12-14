@@ -226,9 +226,14 @@ class WeishauptModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def get_value_from_item(self, translation_key: str) -> Any:
         """Read a value from another modbus item by its translation key."""
+        item = self.item_by_key(translation_key)
+        return None if item is None else item.state
+
+    def item_by_key(self, translation_key: str) -> ModbusItem | None:
+        """The polled row with this translation key, if the entry reads it."""
         for item in self.modbus_items:
             if item.translation_key == translation_key:
-                return item.state
+                return item
         return None
 
     async def _async_update_data(self) -> dict[str, Any]:

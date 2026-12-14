@@ -2201,6 +2201,9 @@
     }
   },
   "exceptions" : {
+    "bound_unknown" : {
+      "message" : "{value} is niet naar register {address} geschreven: register {bound}, dat het bereik begrenst, heeft nu geen waarde"
+    },
     "value_out_of_range" : {
       "message" : "{value} ligt buiten het huidige bereik {low} tot {high} van register {address}"
     },

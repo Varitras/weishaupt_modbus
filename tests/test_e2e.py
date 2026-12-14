@@ -572,6 +572,64 @@ async def test_dhw_setpoints_keep_their_own_floor_and_the_latest_neighbour(hass,
     assert [(event.address, event.values) for event in writes] == [(DHW_NORMAL, [400])]
 
 
+@pytest.mark.parametrize(
+    ("unknown", "written", "value"),
+    [
+        (DHW_NORMAL, "Warmwasser Absenk", 35),
+        (DHW_LOWERING, "Warmwasser Normal", 45),
+        (41106, "Raumsolltemperatur Absenk", 18),
+        (41105, "Raumsolltemperatur Normal", 21),
+    ],
+    ids=["dhw-lowering", "dhw-normal", "room-lowering", "room-normal"],
+)
+async def test_a_setpoint_whose_bounding_neighbour_is_unknown_is_not_written(
+    hass, pump, unknown, written, value
+):
+    """Read in part, a band can lose the neighbour that bounds a setpoint while
+    the setpoint stays: its range fell back to the table's and 50 degC lowering
+    passed beside a normal of 40 the controller still held."""
+    pump.load_raw(
+        {
+            "holding": {
+                DHW_NORMAL: 400,
+                DHW_LOWERING: 100,
+                41105: 220,
+                41106: 215,
+                41107: 200,
+            }
+        }
+    )
+    entry = await _setup(hass, _entry(hass))
+    coordinator = entry.runtime_data.coordinator
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "number", CONST.DOMAIN, f"weishaupt_wbb{written}"
+    )
+    pump.refuse_registers("holding", [unknown])
+    await coordinator.async_refresh()
+    writes = []
+    pump.unit.on_write(writes.append)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": entity_id, "value": value},
+            blocking=True,
+        )
+
+    assert writes == []
+    assert coordinator.device.write_budget.writes_today == 0
+    pump.serve_registers("holding", [unknown])
+    await coordinator.async_refresh()
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": entity_id, "value": value},
+        blocking=True,
+    )
+    assert len(writes) == 1
+
+
 @pytest.mark.parametrize("version", [2, 9, 10])
 async def test_a_routine_migration_and_setup_warn_of_nothing(
     hass, pump, caplog, version
