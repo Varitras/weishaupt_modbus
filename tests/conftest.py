@@ -7,13 +7,13 @@ which Home Assistant reports the integration (deprecations.py), and holds the
 runtime budget per test - see durations.py for why one exists.
 """
 
+from collections.abc import Iterable
 import importlib.util
 import json
 import pathlib
 import re
 import sys
 
-from modbus_connection import IllegalDataAddressError
 from modbus_connection.mock import MockModbusConnection
 import pytest
 
@@ -22,6 +22,7 @@ from homeassistant.helpers import issue_registry as ir
 
 from .deprecations import REPORTS, assert_listening, import_every_module
 from .durations import SLOW_TEST_SECONDS, over_budget
+from .pump_refusals import band_addresses, refuse_registers, serve_registers
 
 # Home Assistant's own plugin registers itself; the custom-component plugin it
 # replaced (still the minimum lane's) has to be named, and the two must not load
@@ -235,6 +236,7 @@ class SharedMockModbus:
         self._raw: dict = {"input": {}, "holding": {}}
         self._request_failure: Exception | None = None
         self._read_failures: list = []
+        self._refused: dict[str, set[int]] = {"input": set(), "holding": set()}
 
     def __call__(self, params, **_kwargs) -> MockModbusConnection:
         self.params_seen.append(params)
@@ -244,6 +246,8 @@ class SharedMockModbus:
         unit.fail_requests(self._request_failure)
         for address, error, register_type in self._read_failures:
             unit.fail_read(address, error, register_type=register_type)
+        for space, addresses in self._refused.items():
+            refuse_registers(unit, space, addresses)
         self.connections.append(connection)
         return connection
 
@@ -262,23 +266,29 @@ class SharedMockModbus:
         for connection in self.connections:
             connection.for_unit(1).load_raw(raw)
 
-    def fail_read_band(self, address: int, register_type: str = "input") -> None:
-        """The controller refuses the band starting at ``address``."""
-        self._read_failures.append((address, IllegalDataAddressError(), register_type))
+    def refuse_registers(self, space: str, addresses: Iterable[int]) -> None:
+        """The controller lacks these registers, also after a reload."""
+        self._refused[space].update(addresses)
         for connection in self.connections:
-            connection.for_unit(1).fail_read(
-                address, IllegalDataAddressError(), register_type=register_type
-            )
+            refuse_registers(connection.for_unit(1), space, addresses)
+
+    def serve_registers(self, space: str, addresses: Iterable[int]) -> None:
+        """The controller serves these registers again."""
+        self._refused[space].difference_update(addresses)
+        for connection in self.connections:
+            serve_registers(connection.for_unit(1), space, addresses)
+
+    def fail_read_band(self, address: int, register_type: str = "input") -> None:
+        """The controller refuses every register of the band holding ``address``."""
+        space, addresses = band_addresses(address)
+        assert space == register_type, f"{address} is a {space} register"
+        self.refuse_registers(space, addresses)
 
     def serve_band_again(self, address: int, register_type: str = "input") -> None:
-        """The controller answers the band starting at ``address`` again."""
-        self._read_failures = [
-            failure
-            for failure in self._read_failures
-            if (failure[0], failure[2]) != (address, register_type)
-        ]
-        for connection in self.connections:
-            connection.for_unit(1).fail_read(address, None, register_type=register_type)
+        """The controller answers the band holding ``address`` again."""
+        space, addresses = band_addresses(address)
+        assert space == register_type, f"{address} is a {space} register"
+        self.serve_registers(space, addresses)
 
     def fail_requests(self, error: Exception | None) -> None:
         self._request_failure = error

@@ -359,7 +359,7 @@ async def test_a_tolerated_failed_poll_keeps_the_published_values(hass, pump):
     assert coordinator.last_update_success is True
     assert hass.states.get(outside).state == "12.3"
 
-    pump.unit.fail_read(30001, None, register_type="input")
+    pump.serve_band_again(30001)
     pump.load_raw({"input": {OUTSIDE_TEMPERATURE: 234}})
     pump.unit.fail_read(
         33101, ModbusConnectionError("later band timed out"), register_type="input"

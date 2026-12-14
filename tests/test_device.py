@@ -15,7 +15,6 @@ from modbus_connection import (
     ClientClosedError,
     IllegalDataAddressError,
     ModbusConnectionError,
-    ModbusExceptionError,
     ModbusProtocolError,
     ModbusTimeoutError,
 )
@@ -49,6 +48,7 @@ from custom_components.weishaupt_modbus.weishaupt_modbus_api.write_budget import
 
 from .ha_common import MockConfigEntry
 from .locking import WatchedLock, until
+from .pump_refusals import refuse_band, refuse_registers, serve_band
 
 OUTSIDE_TEMPERATURE = 30001
 CONSTANT_LOWERING = 41111  # TEMPERATURE setpoint whose 0x8000 means off
@@ -366,9 +366,7 @@ async def test_a_refused_band_is_absent_and_the_others_still_read(pump, unit):
     """A pump without a second heat source refuses 34101-34107; the WBB the
     table was built on serves them. Absent, not broken - and only that band."""
     unit.load_raw({"input": {OUTSIDE_TEMPERATURE: 123}})
-    unit.fail_read(
-        SECOND_HEAT_SOURCE_STATUS, IllegalDataAddressError(), register_type="input"
-    )
+    refuse_band(unit, SECOND_HEAT_SOURCE_STATUS)
 
     await pump.async_update()
 
@@ -381,9 +379,7 @@ async def test_a_refused_band_is_absent_and_the_others_still_read(pump, unit):
 async def test_any_exception_code_means_absent(pump, unit):
     """The controller answers a refused block with a code that is not a
     real exception code (2 x count) - the class of the error is what counts."""
-    unit.fail_read(
-        SECOND_HEAT_SOURCE_STATUS, ModbusExceptionError(0x0E), register_type="input"
-    )
+    refuse_band(unit, SECOND_HEAT_SOURCE_STATUS)  # 7 registers: code 0x0E
 
     await pump.async_update()
 
@@ -408,9 +404,7 @@ async def test_a_poll_that_fails_halfway_leaves_every_row_as_it_was(pump, unit):
 async def test_a_refused_system_band_leaves_every_row_as_it_was(pump, unit):
     unit.load_raw({"input": {OUTSIDE_TEMPERATURE: 123}})
     await pump.async_update()
-    unit.fail_read(
-        OUTSIDE_TEMPERATURE, IllegalDataAddressError(), register_type="input"
-    )
+    refuse_band(unit, OUTSIDE_TEMPERATURE)
 
     with pytest.raises(SystemBandRefused):
         await pump.async_update()
@@ -423,20 +417,16 @@ async def test_a_refused_system_band_is_a_failed_poll_not_an_empty_pump(pump, un
     """A wrong device under the address refused every block; all 30 bands
     read as absent modules and the poll counted as healthy with no values.
     Every Weishaupt serves 30001-30006."""
-    unit.fail_read(
-        OUTSIDE_TEMPERATURE, IllegalDataAddressError(), register_type="input"
-    )
+    refuse_band(unit, OUTSIDE_TEMPERATURE)
 
     with pytest.raises(SystemBandRefused, match="30001-30006"):
         await pump.async_update()
 
 
 async def test_a_band_that_answers_again_is_present_again(pump, unit):
-    unit.fail_read(
-        SECOND_HEAT_SOURCE_STATUS, IllegalDataAddressError(), register_type="input"
-    )
+    refuse_band(unit, SECOND_HEAT_SOURCE_STATUS)
     await pump.async_update()
-    unit.fail_read(SECOND_HEAT_SOURCE_STATUS, None, register_type="input")
+    serve_band(unit, SECOND_HEAT_SOURCE_STATUS)
     unit.load_raw({"input": {SECOND_HEAT_SOURCE_STATUS: 3}})
 
     await pump.async_update()
@@ -448,12 +438,10 @@ async def test_a_band_that_answers_again_is_present_again(pump, unit):
 async def test_a_band_going_and_coming_back_is_logged_once_each(pump, unit, caplog):
     """The refusal was at debug only, the way back not even there."""
     caplog.set_level(logging.INFO, logger=device.__name__)
-    unit.fail_read(
-        SECOND_HEAT_SOURCE_STATUS, IllegalDataAddressError(), register_type="input"
-    )
+    refuse_band(unit, SECOND_HEAT_SOURCE_STATUS)
     await pump.async_update()
     await pump.async_update()
-    unit.fail_read(SECOND_HEAT_SOURCE_STATUS, None, register_type="input")
+    serve_band(unit, SECOND_HEAT_SOURCE_STATUS)
     await pump.async_update()
     await pump.async_update()
 
@@ -464,7 +452,7 @@ async def test_a_band_going_and_coming_back_is_logged_once_each(pump, unit, capl
         if record.levelno == logging.INFO and record.name == device.__name__
     ]
     assert told == [
-        f"Registers {first}-{last} not served: IllegalDataAddressError",
+        f"Registers {first}-{last} not served: ModbusExceptionError",
         f"Registers {first}-{last} served again",
     ]
 
@@ -975,11 +963,9 @@ async def test_a_write_during_a_poll_survives_its_band_being_refused(pump, unit)
     row = _row(pump, CONSTANT_LOWERING)
     unit.load_raw({"holding": {CONSTANT_LOWERING: 200}})
     await pump.async_update()
-    unit.fail_read(
-        band_of(CONSTANT_LOWERING)[0],
-        IllegalDataAddressError(),
-        register_type="holding",
-    )
+    first, last = band_of(CONSTANT_LOWERING)
+    others = set(range(first, last + 1)) - {CONSTANT_LOWERING}
+    refuse_registers(unit, "holding", others)
     polling, release = await _hold_a_poll_after_the_setpoint(pump)
 
     writing = asyncio.create_task(pump.write(row, 215))
