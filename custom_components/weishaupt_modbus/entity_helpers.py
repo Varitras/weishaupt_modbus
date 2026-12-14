@@ -46,9 +46,9 @@ def build_entity_list(
     for item in coordinator.modbus_items:
         if item.type not in item_types:
             continue
-        # Decided once, from the first refresh: a register the firmware does
-        # not know gets no entity, while a refused module band keeps its
-        # entities unavailable, because the module may come back.
+        # Decided once, from the first refresh: such a row whose own register
+        # the firmware does not serve gets no entity, while the other rows of
+        # a refused module band stay unavailable, as the module may come back.
         if item.params.get("only_if_served") and not coordinator.device.serves(item):
             continue
 

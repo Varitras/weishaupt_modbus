@@ -209,13 +209,24 @@ class WeishauptHeatPump:
             else:
                 _mark_absent(row)
 
-    @staticmethod
-    def _log_change(band: Band, previous: BandReading, reading: BandReading) -> None:
-        was_absent = previous.state is BandState.ABSENT
-        is_absent = reading.state is BandState.ABSENT
-        if is_absent and not was_absent:
+    def _log_change(
+        self, band: Band, previous: BandReading, reading: BandReading
+    ) -> None:
+        """One line when the band's state changes, none on a poll like the last."""
+        unchanged = reading.state is previous.state and reading.runs == previous.runs
+        if unchanged:
+            return
+        if reading.state is BandState.PARTIAL:
+            registers = len({row.address for row in self._rows[band]})
+            _LOGGER.info(
+                "Registers %d-%d partly served: %d of %d",
+                *band,
+                len(reading.values),
+                registers,
+            )
+        if reading.state is BandState.ABSENT:
             _LOGGER.info("Registers %d-%d not served: %s", *band, reading.refusal)
-        if was_absent and not is_absent:
+        if reading.state is BandState.WHOLE:
             _LOGGER.info("Registers %d-%d served again", *band)
 
     def _superseded(self, row: ModbusItem) -> bool:
@@ -332,8 +343,8 @@ class WeishauptHeatPump:
         return await read_word(self._unit, self._host_lock, address)
 
     def serves(self, item: ModbusItem) -> bool:
-        """Whether the pump answered this row's band on the last poll."""
-        return self.states[band_of(item.address)].state is not BandState.ABSENT
+        """Whether the pump answered this row's own register on the last poll."""
+        return item.address in self.states[band_of(item.address)].values
 
     def value_of(self, address: int) -> Any:
         """The last value read for a register, None when absent or unread."""

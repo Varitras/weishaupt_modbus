@@ -4279,8 +4279,8 @@
   {
     "label": "device: every band served is told as served again",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "        if was_absent and not is_absent:\n            _LOGGER.info(\"Registers %d-%d served again\", *band)\n",
-    "new": "        if not is_absent:\n            _LOGGER.info(\"Registers %d-%d served again\", *band)\n",
+    "old": "        if unchanged:\n            return\n",
+    "new": "        if False:\n            return\n",
     "tests": "going_and_coming_back_is_logged_once_each"
   },
   {

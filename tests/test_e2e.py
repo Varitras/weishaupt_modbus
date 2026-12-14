@@ -668,6 +668,42 @@ async def test_firmware_without_the_electrical_power_register_gets_no_entity(
     assert hass.states.get(outside).state == "12.3"
 
 
+async def test_an_only_if_served_row_inside_a_partly_served_band_gets_no_entity(
+    hass, pump, monkeypatch
+):
+    """A WSB 8 lacks 35105/35106 while the rest of their band answers: the
+    band is served, but such a row's own register is not."""
+    missing = next(
+        item for group in DEVICELISTS for item in group if item.address == 35105
+    )
+    monkeypatch.setitem(missing.params, "only_if_served", True)
+    pump.refuse_registers("input", [35105, 35106])
+    await _setup(hass, _entry(hass))
+
+    registry = er.async_get(hass)
+    assert (
+        registry.async_get_entity_id(
+            "sensor", CONST.DOMAIN, "weishaupt_wbbAusgang H1.4"
+        )
+        is None
+    )
+    assert registry.async_get_entity_id(
+        "sensor", CONST.DOMAIN, "weishaupt_wbbAusgang H1.3"
+    )
+
+
+async def test_diagnostics_name_each_band_s_state(hass, hass_client, pump):
+    pump.refuse_registers("input", [35105, 35106])
+    pump.fail_read_band(ELECTRICAL_POWER)
+    entry = await _setup(hass, _entry(hass))
+
+    diagnostics = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    assert diagnostics["bands"]["35101-35108"] == "PARTIAL"
+    assert diagnostics["bands"]["30001-30006"] == "WHOLE"
+    assert diagnostics["bands"]["33126-33126"] == "ABSENT"
+
+
 async def test_settings_the_pump_only_reports_are_diagnostic(hass):
     """Read-only configuration registers and the undocumented ones crowded the
     device page between the temperatures and the setpoints people use."""
@@ -1043,7 +1079,7 @@ async def test_diagnostics_show_what_the_pump_answered_without_its_address(
     assert "192.0.2.10" not in str(diagnostics)
     assert diagnostics["entry"]["data"][CONF.KENNFELD_FILE] == "**REDACTED**"
     assert diagnostics["coordinator"]["last_update_success"] is True
-    assert diagnostics["bands"]["30001-30006"] is True
+    assert diagnostics["bands"]["30001-30006"] == "WHOLE"
     outside = next(
         row for row in diagnostics["registers"] if row["address"] == OUTSIDE_TEMPERATURE
     )

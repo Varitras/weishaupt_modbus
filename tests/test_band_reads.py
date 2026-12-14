@@ -7,12 +7,13 @@ block, the whole band was refused and every row in it went missing.
 
 import asyncio
 import copy
+import logging
 
 from modbus_connection import ModbusConnectionError
 from modbus_connection.mock import MockModbusConnection
 import pytest
 
-from custom_components.weishaupt_modbus.weishaupt_modbus_api import hpconst
+from custom_components.weishaupt_modbus.weishaupt_modbus_api import device, hpconst
 from custom_components.weishaupt_modbus.weishaupt_modbus_api.band_reads import (
     BandState,
     runs_of,
@@ -219,6 +220,32 @@ async def test_a_link_drop_during_single_reads_commits_nothing(pump, wsb8):
 
     assert pump.states[OUTPUTS] == before
     assert {a: _row(pump, a).state for a in range(35101, 35109)} == values
+
+
+async def test_each_band_state_change_is_logged_once(pump, unit, caplog):
+    caplog.set_level(logging.INFO, logger=device.__name__)
+    first, last = OUTPUTS
+    refuse_registers(unit, "input", MISSING_OUTPUTS)
+    await pump.async_update()  # whole -> 6 of 8
+    await pump.async_update()  # unchanged
+    refuse_registers(unit, "input", [35102])
+    await pump.async_update()  # 5 of 8
+    refuse_registers(unit, "input", range(first, last + 1))
+    await pump.async_update()  # a run refused: nothing answers
+    serve_registers(unit, "input", range(first, last + 1))
+    await pump.async_update()  # whole again
+
+    told = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == device.__name__ and f"{first}-{last}" in record.getMessage()
+    ]
+    assert told == [
+        f"Registers {first}-{last} partly served: 6 of 8",
+        f"Registers {first}-{last} partly served: 5 of 8",
+        f"Registers {first}-{last} not served: ModbusExceptionError",
+        f"Registers {first}-{last} served again",
+    ]
 
 
 async def test_a_wbb_reads_the_same_requests_as_before(pump, unit):
