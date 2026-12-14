@@ -450,9 +450,9 @@
   {
     "label": "device: a refused system band must fail the poll",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "        if system is not None and system.state is not BandState.WHOLE:\n",
-    "new": "        if False:\n",
-    "tests": "refused_system_band_is_a_failed_poll"
+    "old": "            if band == SYSTEM_BAND and reading.state is not BandState.WHOLE:\n",
+    "new": "            if False:\n",
+    "tests": "refused_system_band_is_a_failed_poll or system_band_asks_no_other_band"
   },
   {
     "label": "coordinator: the fourth failed poll must not keep the last values",
@@ -499,8 +499,8 @@
   {
     "label": "device: a poll must not touch the rows before it has succeeded as a whole",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "            served[band] = await reader.read(\n                self._host_lock, BAND_TIMEOUT_SECONDS, self.states[band]\n            )\n",
-    "new": "            served[band] = await reader.read(\n                self._host_lock, BAND_TIMEOUT_SECONDS, self.states[band]\n            )\n            self._publish(band, served[band])\n",
+    "old": "            served[band] = reading\n",
+    "new": "            served[band] = reading\n            self._publish(band, reading)\n",
     "tests": "fails_halfway_leaves_every_row"
   },
   {
@@ -6813,8 +6813,8 @@
   {
     "label": "device: a failed poll must not commit any band state",
     "path": "custom_components/weishaupt_modbus/weishaupt_modbus_api/device.py",
-    "old": "            served[band] = await reader.read(\n                self._host_lock, BAND_TIMEOUT_SECONDS, self.states[band]\n            )\n",
-    "new": "            served[band] = await reader.read(\n                self._host_lock, BAND_TIMEOUT_SECONDS, self.states[band]\n            )\n            self.states[band] = served[band]\n",
+    "old": "            served[band] = reading\n",
+    "new": "            served[band] = reading\n            self.states[band] = reading\n",
     "tests": "link_drop_during_single_reads"
   },
   {

@@ -113,6 +113,11 @@ async def read_word(unit: ModbusUnit, host_lock: asyncio.Lock, address: int) -> 
     return words[0]
 
 
+def _after_the_system_band(band: Band) -> bool:
+    """Sort key: the system band first, the others in table order."""
+    return band != SYSTEM_BAND
+
+
 def _mark_absent(row: ModbusItem) -> None:
     row.state = None
     row.is_invalid = True
@@ -129,7 +134,10 @@ def _apply(row: ModbusItem, value: Any) -> None:
 
 
 class WeishauptHeatPump:
-    """Reads the table's registers in one block per band; writes one at a time."""
+    """Reads the table's registers band by band; writes one at a time.
+
+    A band the pump serves only in part is read in the parts it serves.
+    """
 
     def __init__(
         self,
@@ -199,16 +207,18 @@ class WeishauptHeatPump:
         # half new, half old - published as if the poll had succeeded.
         served: dict[Band, BandReading] = {}
         self._written_while_polling.clear()
-        for band, reader in self._readers.items():
-            served[band] = await reader.read(
+        for band in sorted(self._readers, key=_after_the_system_band):
+            reading = await self._readers[band].read(
                 self._host_lock, BAND_TIMEOUT_SECONDS, self.states[band]
             )
-        system = served.get(SYSTEM_BAND)
-        if system is not None and system.state is not BandState.WHOLE:
-            raise SystemBandRefused(
-                f"registers {SYSTEM_BAND[0]}-{SYSTEM_BAND[1]} refused; "
-                "is this a Weishaupt controller?"
-            )
+            # Before any other band: a wrong device refuses them all, and each
+            # asked register by register cost some 200 requests a poll.
+            if band == SYSTEM_BAND and reading.state is not BandState.WHOLE:
+                raise SystemBandRefused(
+                    f"registers {SYSTEM_BAND[0]}-{SYSTEM_BAND[1]} refused; "
+                    "is this a Weishaupt controller?"
+                )
+            served[band] = reading
         for band, reading in served.items():
             self._publish(band, reading)
 

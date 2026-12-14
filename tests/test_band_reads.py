@@ -254,6 +254,21 @@ async def test_each_band_state_change_is_logged_once(pump, unit, caplog):
     ]
 
 
+async def test_a_refused_system_band_asks_no_other_band(pump, unit):
+    """A wrong device under the address refuses everything: every other band
+    asked register by register first cost some 200 requests a poll."""
+    for space, addresses in (
+        ("input", range(30001, 40000)),
+        ("holding", range(40001, 50000)),
+    ):
+        refuse_registers(unit, space, addresses)
+
+    with pytest.raises(SystemBandRefused):
+        await pump.async_update()
+
+    assert [(event.address, event.count) for event in unit.read_events] == [(30001, 6)]
+
+
 async def test_a_wbb_reads_the_same_requests_as_before(pump, unit):
     """Guard: a pump serving every band asks exactly what it asked before."""
     await pump.async_update()

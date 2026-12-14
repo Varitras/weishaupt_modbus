@@ -12,13 +12,13 @@ from collections.abc import Iterable
 from modbus_connection import ModbusExceptionError
 from modbus_connection.mock import MockModbusUnit
 
+from custom_components.weishaupt_modbus.weishaupt_modbus_api.band_reads import (
+    BUSY_WIDTH,
+)
 from custom_components.weishaupt_modbus.weishaupt_modbus_api.device import (
     HOLDING_REGISTERS,
     band_of,
 )
-
-# 2 x 3 = 6 is "busy", which the library retries for 60 s before it gives up.
-BUSY_WIDTH = 3
 
 
 def _refused(unit: MockModbusUnit) -> dict[str, set[int]]:

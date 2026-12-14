@@ -179,7 +179,7 @@ class BandReader:
                 await read_block(stretch, host_lock, timeout_seconds)
             except ModbusExceptionError:
                 return None
-            values.update(values_of(stretch, self._in(run)))
+            values.update(values_of(stretch, self._addresses_in(run)))
         return values
 
     async def _read_singly(
@@ -199,13 +199,15 @@ class BandReader:
         """A copy of the band's block that reads only the rows of `run`."""
         if run not in self._stretches:
             stretch = type(self.component)(self._unit)
-            stretch.restrict_fields(field_name(address) for address in self._in(run))
+            stretch.restrict_fields(
+                field_name(address) for address in self._addresses_in(run)
+            )
             self._stretches[run] = stretch
         return self._stretches[run]
 
-    def _in(self, run: Band) -> tuple[int, ...]:
+    def _addresses_in(self, run: Band) -> tuple[int, ...]:
         first, last = run
-        return tuple(a for a in self._addresses if first <= a <= last)
+        return tuple(address for address in self._addresses if first <= address <= last)
 
 
 def _field_in_shorter_pump_band(row: ModbusItem) -> Any:
@@ -236,7 +238,7 @@ class PumpBandReader:
             f"Band{SHORTER_PUMP_BAND[0]}Shorter",
             (Component,),
             {
-                "register_space": "holding",
+                "register_space": component.register_space,
                 **{
                     field_name(row.address): _field_in_shorter_pump_band(row)
                     for row in served
@@ -258,17 +260,24 @@ class PumpBandReader:
         try:
             await read_block(self.component, host_lock, timeout_seconds)
         except ModbusExceptionError as refusal:
-            absent = BandReading(BandState.ABSENT, refusal=type(refusal).__name__)
-            if not await self._lacks_its_end(host_lock, timeout_seconds):
-                return absent
-            try:
-                await read_block(self._shorter, host_lock, timeout_seconds)
-            except ModbusExceptionError:
-                return absent
-            values = values_of(self._shorter, self._shorter_addresses)
-            return BandReading(BandState.SHORT, values=values)
+            return await self._read_shorter(
+                host_lock, timeout_seconds, type(refusal).__name__
+            )
         values = values_of(self.component, self._addresses)
         return BandReading(BandState.WHOLE, values=values)
+
+    async def _read_shorter(
+        self, host_lock: asyncio.Lock, timeout_seconds: float, refusal: str
+    ) -> BandReading:
+        absent = BandReading(BandState.ABSENT, refusal=refusal)
+        if not await self._lacks_its_end(host_lock, timeout_seconds):
+            return absent
+        try:
+            await read_block(self._shorter, host_lock, timeout_seconds)
+        except ModbusExceptionError:
+            return absent
+        values = values_of(self._shorter, self._shorter_addresses)
+        return BandReading(BandState.SHORT, values=values)
 
     async def _lacks_its_end(
         self, host_lock: asyncio.Lock, timeout_seconds: float
