@@ -13,7 +13,9 @@
 # The CI test job does NOT install this file. It installs the plugin directly,
 # at a version resolved to a final Home Assistant, plus the minimum lane on the
 # old plugin. See .github/workflows/test.yaml and .github/scripts/resolve_phcc.py.
-pytest-homeassistant
+# [bluetooth] pins the Bluetooth stack the plugin patches at startup. The floor
+# keeps pip from an unrelated package of that name from 2020.
+pytest-homeassistant[bluetooth]>=2026.11
 # The e2e tests rely on `pytest.mark.timeout`; a marker nothing registers is a
 # silent no-op. Pinned in requirements_gates.txt with pytest-cov and numpy.
 pytest-timeout
