@@ -1110,6 +1110,31 @@ async def test_every_request_is_held_to_the_time_limit_both_ways(
     assert len(limits) == 2 * requests
 
 
+async def test_a_request_does_not_leave_its_deadline_thread_behind(
+    socket_enabled, monkeypatch
+):
+    """Cancelling only wakes the thread. On a busy machine it outlived the
+    request, and a test failed over a thread it had not started."""
+
+    class SlowToEnd(threading.Timer):
+        def run(self):
+            super().run()
+            time.sleep(0.2)
+
+    monkeypatch.setattr(threading, "Timer", SlowToEnd)
+
+    def request_and_look(session):
+        session._request("GET", webif.INDEX)
+        return [t for t in threading.enumerate() if isinstance(t, SlowToEnd)]
+
+    async with serving(StandInPump()) as pump:
+        pump.site = site(GERMAN)
+        session = capture_tool.Session(pump.host, USER, PASSWORD, lambda _rest: None)
+        left_behind = await asyncio.to_thread(request_and_look, session)
+
+    assert not left_behind
+
+
 async def test_a_deadline_before_the_socket_is_held_still_cuts_the_request(
     socket_enabled, monkeypatch
 ):

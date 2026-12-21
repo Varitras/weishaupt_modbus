@@ -524,6 +524,9 @@ class Session:
             raise self._no_answer(f"no answer ({type(error).__name__})") from error
         finally:
             deadline.cancel()
+            # Cancelling only wakes the thread. It has at most the socket left
+            # to shut, which does not block, so this wait is short.
+            deadline.join()
             connection.close()
             self._last = time.monotonic()
         if cut.is_set():
