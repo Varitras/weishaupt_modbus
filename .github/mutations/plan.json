@@ -3003,6 +3003,13 @@
     "tests": "another_model_in_german_is_read_by_its_titles"
   },
   {
+    "label": "capture: a request waits for its deadline thread to end",
+    "path": "tools/webif_capture.py",
+    "old": "            deadline.join()\n",
+    "new": "",
+    "tests": "does_not_leave_its_deadline_thread_behind"
+  },
+  {
     "label": "capture: a number outside the list is asked again",
     "path": "tools/webif_capture.py",
     "old": "    if answer.isascii() and answer.isdigit() and 1 <= int(answer) <= count:\n",
