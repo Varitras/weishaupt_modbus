@@ -195,7 +195,9 @@ jobs:
       # in. The old plugin pins all three itself, so a second pin would fight it.
       - name: Install what the old plugin pins
         if: ${{ !matrix.official-plugin }}
-        run: pip install pytest-timeout
+        # It does not pin habluetooth, though it patches a function of that
+        # library at startup; 10.0 dropped the function.
+        run: pip install pytest-timeout "habluetooth==9.0.0"
       - name: Install what Home Assistant's own plugin leaves out
         if: matrix.official-plugin
         run: pip install -c requirements_gates.txt pytest-timeout pytest-cov numpy

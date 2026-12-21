@@ -122,6 +122,24 @@ def test_an_explicit_requirement_is_passed_through(capsys):
     )
 
 
+def test_the_newest_plugin_comes_with_its_bluetooth_pins(monkeypatch, capsys):
+    """Installed bare, the plugin left habluetooth to the day, and 10.0
+    dropped a function the plugin patches at startup: every test errored in
+    setup, with no change here."""
+    monkeypatch.setattr(resolve_phcc, "resolve_from_pypi", lambda: "2026.12.3")
+
+    resolve_phcc.main(["resolve_phcc.py", "latest-stable-ha"])
+
+    assert capsys.readouterr().out.strip() == (
+        "PHCC_SPEC=pytest-homeassistant[bluetooth]==2026.12.3"
+    )
+
+
+def test_the_minimum_job_pins_the_bluetooth_library_itself():
+    """The old plugin patches the same function and has no such extra."""
+    assert '"habluetooth==' in WORKFLOW.read_text(encoding="utf-8")
+
+
 def _steps_of(job: str) -> list:
     """The lines of one workflow job that DO something - not the comments
     that talk about it. A comment explaining why a file is NOT used satisfies
@@ -295,9 +313,11 @@ def test_the_workflow_and_the_local_gates_pin_the_same_versions():
 
 
 PIP_INSTALL = re.compile(r"\bpip(?:x|3(?:\.\d+)?)?(?:\s+-\S+)*\s+install\b")
-# An exact version a step resolved earlier and handed on in a variable, as the
-# next-release run does with the newest Home Assistant.
-RESOLVED_PIN = re.compile(r"[a-z][\w.-]*==\$\w+")
+# An exact version, written out or resolved by an earlier step and handed on in
+# a variable, as the next-release run does with the newest Home Assistant. The
+# gate tools' versions still belong in requirements_gates.txt alone, which
+# test_the_workflow_and_the_local_gates_pin_the_same_versions checks.
+EXACT_PIN = re.compile(r"[a-z][\w.-]*(?:\[[\w,-]+\])?==(?:\$\w+|\d[\w.]*)")
 # The runtime requirements carry lower bounds on purpose; any other file is
 # a pin nobody here checks.
 REQUIREMENT_FILES = {"requirements.txt", "requirements_gates.txt"}
@@ -335,7 +355,7 @@ def _unpinned(lines: list[str]) -> list[str]:
             for word in words
             if re.match(r"[a-z]", word)
             and not word.endswith(".txt")
-            and not RESOLVED_PIN.fullmatch(word)
+            and not EXACT_PIN.fullmatch(word)
         }
         pinned = gate_pins if constrained else PINNED_BY_THE_PLUGIN
         unchecked_files = {
@@ -383,6 +403,7 @@ def test_every_pip_install_in_the_workflow_takes_its_version_from_a_pin(workflow
         "pip install -r requirements_other.txt",
         "pip install -e .",
         'pip install "pytest-homeassistant>=$HOMEASSISTANT"',
+        'pip install "habluetooth<10"',
         'pip install "pytest-homeassistant==$HOMEASSISTANT" pytest-cov',
     ],
 )
@@ -410,6 +431,8 @@ def test_the_pin_check_reads_an_install_continued_on_the_next_line():
         "pip install -c requirements_gates.txt ruff  # the gates' pin",
         "pip install $(python .github/scripts/core_modbus_requirements.py)",
         'pip install "pytest-homeassistant==$HOMEASSISTANT" -r requirements.txt',
+        'pip install "pytest-homeassistant[bluetooth]==$HOMEASSISTANT"',
+        'pip install pytest-timeout "habluetooth==9.0.0"',
     ],
 )
 def test_the_pin_check_lets_a_pinned_install_through(line):
@@ -618,7 +641,7 @@ def test_the_next_release_run_tests_the_release_it_found():
     runs = "\n".join(step.get("run", "") for step in steps)
 
     assert steps[2]["id"] == "versions", "the release is not looked up first"
-    assert '"pytest-homeassistant==$HOMEASSISTANT"' in runs
+    assert '"pytest-homeassistant[bluetooth]==$HOMEASSISTANT"' in runs
     assert '"homeassistant==$HOMEASSISTANT"' in runs
     assert "requirements_test.txt" not in runs
 

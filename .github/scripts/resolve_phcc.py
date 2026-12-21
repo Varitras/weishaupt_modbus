@@ -100,7 +100,9 @@ def main(argv: list[str]) -> int:
     if requested != SENTINEL:
         spec = requested
     else:
-        spec = f"{PACKAGE}=={resolve_from_pypi()}"
+        # Its bluetooth extra pins the Bluetooth stack the plugin patches at
+        # startup; without it a newer habluetooth arrives unpinned.
+        spec = f"{PACKAGE}[bluetooth]=={resolve_from_pypi()}"
     # Printed as an environment assignment so the workflow can append it to
     # $GITHUB_ENV in one step. Also echoed to the log, since "which Home
     # Assistant did this run actually test?" is the first question when a
