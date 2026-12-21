@@ -94,7 +94,7 @@ jobs:
         run: |
           if [[ "$HARNESS" == true ]]; then
             # Named with its version: pip does not pick a beta by itself.
-            pip install "pytest-homeassistant==$HOMEASSISTANT" -r requirements.txt
+            pip install "pytest-homeassistant[bluetooth]==$HOMEASSISTANT" -r requirements.txt
             # What Home Assistant's own plugin leaves out, and the ruff the
             # capture tool's formatter test runs.
             pip install -c requirements_gates.txt pytest-timeout pytest-cov numpy ruff
