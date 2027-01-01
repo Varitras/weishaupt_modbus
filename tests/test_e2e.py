@@ -1871,6 +1871,9 @@ async def test_todays_write_count_rolls_to_the_new_day_while_polling_fails(
 ):
     """The sensor was written only when a poll told it to: through an outage
     across midnight it showed yesterday's count and date."""
+    # Started between 0 and 1 o'clock, a roll an hour late fell due in the
+    # jump below as well and passed for one at midnight.
+    freezer.move_to(dt_util.start_of_local_day() + timedelta(hours=12))
     entry = await _setup(hass, _entry(hass))
     coordinator = entry.runtime_data.coordinator
     await _write_once(hass, entry)

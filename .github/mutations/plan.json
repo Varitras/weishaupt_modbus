@@ -6900,5 +6900,12 @@
     "old": "        return self.registers.get(address, address)\n",
     "new": "        return address\n",
     "tests": "shifted_row_was_read_from"
+  },
+  {
+    "label": "ci: core's Modbus pins are looked up by importing its package",
+    "path": ".github/scripts/core_modbus_requirements.py",
+    "old": "    manifest = resources.files(\"homeassistant\").joinpath(\n        \"components\", \"modbus\", \"manifest.json\"\n    )\n",
+    "new": "    manifest = resources.files(\"homeassistant.components.modbus\").joinpath(\n        \"manifest.json\"\n    )\n",
+    "tests": "before_core_modbus_can_be_imported"
   }
 ]
