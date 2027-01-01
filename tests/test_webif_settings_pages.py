@@ -659,6 +659,7 @@ async def test_the_options_offer_one_interval_for_the_settings_pages(hass):
     entry = MockConfigEntry(
         domain=CONST.DOMAIN,
         data={CONF.KIND: CONST.WEB_INTERFACE, CONF.PAGES: ALL_PAGES},
+        version=11,
     )
     entry.add_to_hass(hass)
 
