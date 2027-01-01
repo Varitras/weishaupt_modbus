@@ -1,8 +1,8 @@
 # The gate tools at the versions check.sh and CI both run. One file for both:
 # requirements_test.txt includes it and the workflow installs against it, so
 # a Dependabot bump moves the local gates and CI together.
-ruff==0.17.6
-mypy==2.4.1
+ruff==0.17.8
+mypy==2.5.0
 pip-audit==2.10.1
 # resolve_phcc.py parses versions with it.
 packaging==26.4
@@ -11,4 +11,4 @@ packaging==26.4
 # pytest-cov, the e2e tests pytest-timeout, the power map compiler's tests numpy.
 pytest-cov==7.1.0
 pytest-timeout==2.4.0
-numpy==2.5.5
+numpy==2.6.0

@@ -15,7 +15,7 @@
 # old plugin. See .github/workflows/test.yaml and .github/scripts/resolve_phcc.py.
 # [bluetooth] pins the Bluetooth stack the plugin patches at startup. The floor
 # keeps pip from an unrelated package of that name from 2020.
-pytest-homeassistant[bluetooth]>=2026.11
+pytest-homeassistant[bluetooth]>=2026.12.4
 # The e2e tests rely on `pytest.mark.timeout`; a marker nothing registers is a
 # silent no-op. Pinned in requirements_gates.txt with pytest-cov and numpy.
 pytest-timeout
