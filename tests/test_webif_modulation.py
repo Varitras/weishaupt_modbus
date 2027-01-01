@@ -449,6 +449,7 @@ async def test_the_options_offer_its_switch_as_saved(hass, saved, shown):
         domain=CONST.DOMAIN,
         data={CONF.KIND: CONST.WEB_INTERFACE, CONF.PAGES: WITH_MODULATION},
         options=saved,
+        version=11,
     )
     entry.add_to_hass(hass)
 
@@ -466,6 +467,7 @@ async def test_the_options_offer_no_switch_where_it_was_not_found(hass):
     entry = MockConfigEntry(
         domain=CONST.DOMAIN,
         data={CONF.KIND: CONST.WEB_INTERFACE, CONF.PAGES: ALL_PAGES},
+        version=11,
     )
     entry.add_to_hass(hass)
 
@@ -552,6 +554,7 @@ async def test_saving_the_options_keeps_those_the_form_does_not_show(
         domain=CONST.DOMAIN,
         data={CONF.KIND: CONST.WEB_INTERFACE, CONF.PAGES: PAGES},
         options=saved,
+        version=11,
     )
     entry.add_to_hass(hass)
     form = await hass.config_entries.options.async_init(entry.entry_id)

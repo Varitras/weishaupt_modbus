@@ -18,8 +18,10 @@ import sys
 
 
 def core_modbus_requirements() -> list[str]:
-    manifest = resources.files("homeassistant.components.modbus").joinpath(
-        "manifest.json"
+    # Not through the modbus package itself: looking that up imports it, and it
+    # needs the libraries this script is there to name.
+    manifest = resources.files("homeassistant").joinpath(
+        "components", "modbus", "manifest.json"
     )
     requirements: list[str] = json.loads(manifest.read_text(encoding="utf-8"))[
         "requirements"
