@@ -18,8 +18,11 @@ unit test rather than a network-dependent one.
 import importlib.util
 import json
 import logging
+import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 
 import pytest
 import yaml
@@ -525,6 +528,34 @@ def test_each_test_lane_installs_the_modbus_stack_its_home_assistant_pins():
     assert "core_modbus_requirements.py --verify" in joined, (
         "installing is not enough: the versions have to be checked afterwards"
     )
+
+
+def test_the_modbus_pins_are_read_before_core_modbus_can_be_imported(tmp_path):
+    """Core's modbus imports the very libraries the script is asked for: on
+    Home Assistant 2027.1.0b0 the older pymodbus in place failed that import,
+    and the lane ended before its first test."""
+    modbus = tmp_path / "homeassistant" / "components" / "modbus"
+    modbus.mkdir(parents=True)
+    for package in (modbus.parent.parent, modbus.parent):
+        (package / "__init__.py").touch()
+    (modbus / "__init__.py").write_text(
+        "raise ImportError('its libraries are not installed yet')", encoding="utf-8"
+    )
+    (modbus / "manifest.json").write_text(
+        json.dumps({"requirements": ["pymodbus==3.17.0", "tmodbus==1.1.0"]}),
+        encoding="utf-8",
+    )
+
+    ran = subprocess.run(
+        [sys.executable, str(SCRIPT.with_name("core_modbus_requirements.py"))],
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.split() == ["pymodbus==3.17.0", "tmodbus==1.1.0"]
 
 
 def _core_requirements_behind(dependencies: list[str]) -> dict[str, list[str]]:

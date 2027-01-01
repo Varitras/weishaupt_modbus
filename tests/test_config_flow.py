@@ -250,7 +250,7 @@ async def test_a_dialog_left_open_after_an_error_holds_no_postfix(hass, monkeypa
 
 
 async def test_reconfigure_updates_the_entry_in_place(hass):
-    entry = MockConfigEntry(domain=CONST.DOMAIN, title=HOST, data=PAGE_ONE, version=9)
+    entry = MockConfigEntry(domain=CONST.DOMAIN, title=HOST, data=PAGE_ONE, version=11)
     entry.add_to_hass(hass)
 
     result = await _reconfigure(
